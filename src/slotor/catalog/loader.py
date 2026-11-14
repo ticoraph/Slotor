@@ -9,7 +9,7 @@ from slotor.catalog.model import Catalog, CatalogError, Pack, PieceType
 _PIECE_SQL = """
 SELECT p.slug, p.category, p.name, p.ta_code, p.ta_label, p.manufacturer_part_number,
        p.length_mm, p.radius_mm, p.radius_ref, p.turn_angle_deg, p.mirrorable, p.width_mm,
-       p.level_in, p.level_out, p.verified, s.name AS source, p.note
+       p.level_in, p.level_out, p.verified, s.name AS source, p.note, p.overhang_mm, p.hand
 FROM piece_type p LEFT JOIN source s ON s.id = p.source_id
 WHERE p.catalog_version_id = ?
 ORDER BY p.id
@@ -49,6 +49,8 @@ def load_catalog(conn: sqlite3.Connection, name: str, *, for_optimizer: bool = F
             verified=bool(row["verified"]),
             source=row["source"],
             note=row["note"],
+            overhang_mm=row["overhang_mm"],
+            hand=row["hand"],
         )
         if for_optimizer and not piece.verified:
             excluded.append(piece.slug)

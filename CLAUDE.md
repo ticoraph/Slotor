@@ -7,20 +7,32 @@ Algorithmes : seeds fermés → Beam Search → LNS ; R&D Reinforcement Learning
 Documents de référence (à lire avant de travailler) :
 - [docs/MVP.md](docs/MVP.md) — vision initiale (certains choix sont remplacés, voir DECISIONS).
 - [docs/PLAN.md](docs/PLAN.md) — phases 0 à 8 avec critères de sortie. **Travailler phase par phase.**
-- [docs/DECISIONS.md](docs/DECISIONS.md) — décisions D1…D21. Ne pas les contredire sans ajouter une nouvelle entrée.
+- [docs/DECISIONS.md](docs/DECISIONS.md) — décisions D1…D32 et D40 (D33–D39 réservés au plan de production). Ne pas les contredire sans ajouter une nouvelle entrée.
 - [docs/SCHEMA.md](docs/SCHEMA.md) — base SQLite (DDL : `src/slotor/db/migrations/0001_init.sql`).
 - [docs/OUTILS_EXISTANTS.md](docs/OUTILS_EXISTANTS.md) — analyse d'outils tiers (AutoGen) et idées retenues.
 
 ## État du projet
 
-Phases 0 à 5 et 7 faites (RL + benchmark, D28 : le RL fait moins bien que la LNS, voir `benchmarks/REPORT.md`) ; phase 6 (ponts) : modèle et validateur faits, D30 (3 éléments pour monter, ≥ 1 de tablier, 3 pour descendre) ; graines à pont D31 (formes en S) ; phase 8 faite (D32, `slotor.purchase`, onglet « Que racheter ? ») (optimiseurs `src/slotor/optimizers` D25-D26 ; service `slotor.service` + UI Gradio `slotor.ui` D27) : moteur géométrique `src/slotor/geometry` (D23), validateur unique `src/slotor/validation` complet et
-incrémental (D24), circuits d'or golden_a (valide) et golden_b (rejeté : croisement 2D). Phase 0 : `pyproject.toml`, migrations SQLite (`src/slotor/db`), seed JSON, chargeur de catalogue immuable et
-import d'inventaire Track Architect (`src/slotor/catalog`) existent, avec leurs tests. `python -m slotor.ui` et `python -m benchmarks.run` existent ; vérifier qu'une commande
-existe avant de l'annoncer comme fonctionnelle.
+Phases 0 à 8 faites (état au 2026-11-14 : 357 tests verts, ruff propre). Réserves :
+- **Ponts (phase 6)** : modèle et validateur faits (D29, D30 : 3 éléments pour monter, ≥ 1 de tablier, 3 pour descendre) ; graines à pont
+  D31 (formes en S) : beam et LNS seuls n'en trouvent pas. **Aucun circuit à pont n'a été monté physiquement.**
+- **RL (phase 7, D28)** : le RL fait moins bien que la LNS à budget égal (`benchmarks/REPORT.md`) ; la formulation (c) n'est pas faite.
+- **M1 (montage physique d'un circuit à plat)** : pas fait ; les cotes restent celles de Track Architect (D21, D22).
+- **Phase 8 (D32)** : planificateur glouton `slotor.purchase`, sans garantie d'optimum, prix saisis par l'utilisateur.
+- **Pièces spéciales (D40)** : changements de voie, pit lane, sections narrow, ligne de départ et Control Unit sont posables
+  (emprise Track Architect ; débord `overhang_mm`, courbes à changement de voie `hand`). Sens de roulage non modélisé, aucune
+  pièce obligatoire, RL non étendu. Restent sans modèle : droite une voie 30341, chicane 30373, épingle, courbes relevées.
+
+Où trouver quoi : catalogue, import d'inventaire Track Architect et variantes de pont `src/slotor/catalog` (D20-D22, D29-D30) ;
+migrations SQLite `src/slotor/db` (0001 à 0003) ; géométrie `src/slotor/geometry` (D23) ; validateur unique `src/slotor/validation`,
+complet et incrémental (D24) ; optimiseurs `src/slotor/optimizers` (D25, D26, D31) ; service + UI Gradio `slotor.service`, `slotor.ui`
+(D27) ; achats `slotor.purchase` (D32) ; RL `slotor.envs`, `slotor.rl`, `benchmarks/` (D28). Circuits d'or : `golden_a` valide,
+`golden_b` rejeté à plat (croisement 2D), accepté une fois converti en pont. Vérifier qu'une commande existe avant de l'annoncer
+comme fonctionnelle.
 
 ```bash
 uv sync                      # environnement
-uv run pytest                # tests (pytest + hypothesis)
+uv run pytest                # tests (pytest + hypothesis), ~3 min
 uv run ruff check . && uv run ruff format --check .
 uv run python -m slotor.ui   # interface Gradio locale
 uv sync --all-extras         # + pile RL (torch, sb3-contrib, mlflow)
@@ -28,12 +40,14 @@ uv run python -m benchmarks.train_rl && uv run python -m benchmarks.run --policy
 uv run python -m benchmarks.report   # écrit benchmarks/REPORT.md
 ```
 
-## Disposition prévue
+## Disposition
 
 ```
-src/slotor/{db,catalog,geometry,validation,optimizers,envs,ui}/   # db/migrations/*.sql, catalog/seed/*.seed.json
-benchmarks/   tests/   tests/fixtures/   data/   docs/   outputs/ (ignoré)
+src/slotor/{db,catalog,geometry,validation,optimizers,envs,rl,ui}/   # db/migrations/*.sql, catalog/seed/*.seed.json
+src/slotor/{service,purchase,report}.py                              # service UI, achats, rapport d'une solution
+benchmarks/   tests/   tests/fixtures/   docs/ (privé)   outputs/ mlflow.db mlruns/ (ignorés)
 ```
+`envs` et `rl` exigent l'extra `--all-extras` (gymnasium, torch…) ; le reste tourne avec `uv sync`.
 `medias/` = références visuelles locales, **ignorées par Git** (voir « Dépôt public »).
 
 ## Invariants — ne jamais les casser

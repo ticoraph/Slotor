@@ -54,7 +54,7 @@ def test_footprint_is_close_to_track_architect(catalog, circuit):
     """golden_a matches the displayed box within its rounding; golden_b is ~0.5 % off (see D23)."""
     track = _build(catalog, circuit, _data()["geometry_proxy"])
     minx, miny, maxx, maxy = track.bounds
-    width, height = maxx - minx, maxy - miny + circuit["control_unit_overhang_mm"]
+    width, height = maxx - minx, maxy - miny  # includes the Control Unit block (D40)
     shown_w, shown_h = circuit["ta_bbox_mm"]
     tolerance = circuit["bbox_tolerance_mm"]
     assert width == pytest.approx(shown_w, abs=tolerance)

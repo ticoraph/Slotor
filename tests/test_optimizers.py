@@ -42,12 +42,11 @@ def assert_valid_closed(prob: Problem, solution) -> None:
 
 
 def test_unmodelled_pieces_are_ignored_never_used():
-    prob = problem("golden_a")
-    assert prob.ignored == {
-        "control_unit": 1,
-        "lane_change_double_1": 2,
-        "lane_change_double_2": 2,
-    }
+    base = problem("golden_a")
+    assert base.ignored == {}  # special pieces are modelled since D40
+    unmodelled = {"banked_r1_30": 6, "hairpin": 1}
+    prob = Problem(base.catalog, {**base.inventory, **unmodelled}, base.surface)
+    assert prob.ignored == unmodelled
     solution = beam_search(prob, seed=0, config=FAST).best
     assert solution is not None
     assert not {slug for slug, _ in solution.slugs} & set(prob.ignored)

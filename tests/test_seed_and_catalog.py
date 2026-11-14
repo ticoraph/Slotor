@@ -84,8 +84,8 @@ def test_verified_curve_without_radius_reference_is_rejected(seed_data):
 
 
 def test_verified_piece_of_unsupported_category_is_rejected(seed_data):
-    lane_change = next(p for p in seed_data["pieces"] if p["slug"] == "lane_change_double_1")
-    lane_change["verified"] = True
+    deck = next(p for p in seed_data["pieces"] if p["slug"] == "bridge_deck")
+    deck["verified"] = True
     with pytest.raises(SeedError, match="cannot be verified"):
         validate_seed(seed_data)
 

@@ -102,8 +102,8 @@ def format_summary(report: SolutionReport) -> str:
         f"**Longueur de la ligne médiane : {report.length_mm / 1000:.3f} m** "
         f"({report.length_mm:.0f} mm), {report.n_pieces} pièces.",
         f"Emprise du circuit : {width:.0f} × {height:.0f} mm "
-        f"(surface {report.surface_mm[0]:.0f} × {report.surface_mm[1]:.0f} mm, "
-        f"marge {report.surface_mm[2]:.0f} mm).",
+        f"(surface {report.surface_mm[0] / 10:g} × {report.surface_mm[1] / 10:g} cm, "
+        f"marge {report.surface_mm[2] / 10:g} cm).",
     ]
     if report.lane_lengths_mm is None:
         lines.append(

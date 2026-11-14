@@ -1,7 +1,8 @@
 """Closed seeds (D10): stadiums built from the inventory, then validated like any other layout.
 
 A stadium is two half-turns of the same centerline radius joined by two straight sides of equal
-length. The sides may be composed differently (e.g. 2 x 345 on one, 345 + 3 x 115 on the other).
+length. The sides may be composed differently (e.g. 2 x 345 on one, 345 + 3 x 115 on the other)
+and take special pieces with a straight centerline (lane changes, pit lane, Control Unit, D40).
 Each half-turn is a multiset of curves of one radius family summing to 180 degrees.
 """
 
@@ -11,7 +12,7 @@ import itertools
 from collections import defaultdict
 
 from slotor.catalog.model import PieceType
-from slotor.geometry.pieces import centerline_radius_mm
+from slotor.geometry.pieces import STRAIGHT_LIKE, centerline_radius_mm
 from slotor.geometry.track import build_track
 from slotor.optimizers.problem import Problem, Solution, finalize, fits
 
@@ -76,12 +77,18 @@ def _side_pairs(
     return [(length, expand(a), expand(b)) for length, a, b in pairs]
 
 
+def _outward(piece: PieceType) -> bool:
+    """A stadium turns left, so an overhang (pit lane, Control Unit) goes on the right: outside."""
+    return piece.overhang_mm is not None
+
+
 def stadium_layouts(problem: Problem) -> list[list[tuple[PieceType, bool]]]:
     """Candidate stadium layouts, longest first, each fitting the surface in free space."""
     usable = problem.flat_usable
     stock = problem.stock
     curves = [p for p in usable if p.category == "curve"]
-    straights = [p for p in usable if p.category == "straight"]
+    # Sides take every piece with a straight centerline, special ones included (D40).
+    straights = [p for p in usable if p.category in STRAIGHT_LIKE and p.hand is None]
     families: dict[float, list[PieceType]] = defaultdict(list)
     for piece in curves:
         families[round(centerline_radius_mm(piece), 6)].append(piece)
@@ -97,9 +104,9 @@ def stadium_layouts(problem: Problem) -> list[list[tuple[PieceType, bool]]]:
             for _length, side_a, side_b in _side_pairs(straights, stock, curve_use):
                 items = (
                     [(p, False) for p in _flatten(first)]
-                    + [(p, False) for p in side_a]
+                    + [(p, _outward(p)) for p in side_a]
                     + [(p, False) for p in _flatten(second)]
-                    + [(p, False) for p in side_b]
+                    + [(p, _outward(p)) for p in side_b]
                 )
                 track = build_track(items, tol=problem.tol)
                 minx, miny, maxx, maxy = track.bounds

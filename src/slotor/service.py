@@ -7,12 +7,14 @@ background, and returns validated solutions. Nothing here is specific to Gradio.
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from slotor.catalog import Catalog, import_seed, load_catalog, parse_ta_export
 from slotor.catalog.inventory import InventoryParseError
@@ -33,6 +35,9 @@ from slotor.validation import Surface
 
 _BEAM_SHARE = 0.2  # share of the time budget given to the Beam Search stage
 _BEAM_WIDTH = 150
+# Local product photos named ``<pack ref>.jpg``. ``medias/`` is not versioned (third-party images,
+# D17), so the directory may be missing: every caller must cope with a piece that has no photo.
+PHOTO_DIR = Path(__file__).resolve().parents[2] / "medias" / "carrera_products"
 
 
 def default_catalog() -> Catalog:
@@ -59,6 +64,29 @@ def inventory_rows(catalog: Catalog, inventory: dict[str, int] | None = None) ->
     return [[p.slug, p.name, int(counts.get(p.slug, 0))] for p in optimizable_pieces(catalog)]
 
 
+def piece_pack_refs(catalog: Catalog) -> dict[str, tuple[str, ...]]:
+    """Official pack references per piece slug: packs made of that piece alone, catalog order."""
+    refs: dict[str, tuple[str, ...]] = {}
+    for pack in catalog.packs:
+        if len(pack.items) == 1:
+            slug = pack.items[0][0]
+            refs[slug] = (*refs.get(slug, ()), pack.ref)
+    return refs
+
+
+def piece_photos(catalog: Catalog, directory: Path | None = None) -> dict[str, Path]:
+    """Photo file per piece slug: the first existing photo among the packs of that piece alone."""
+    directory = PHOTO_DIR if directory is None else directory
+    photos: dict[str, Path] = {}
+    for slug, refs in piece_pack_refs(catalog).items():
+        for ref in refs:
+            path = directory / f"{ref}.jpg"
+            if path.is_file():
+                photos[slug] = path
+                break
+    return photos
+
+
 def inventory_from_rows(catalog: Catalog, rows: Iterable[Sequence[object]]) -> dict[str, int]:
     """Inventory from table rows; blank quantities are zero, anything else must be a count."""
     inventory: dict[str, int] = {}
@@ -80,6 +108,53 @@ def inventory_from_rows(catalog: Catalog, rows: Iterable[Sequence[object]]) -> d
         if number:
             inventory[slug] = inventory.get(slug, 0) + int(number)
     return inventory
+
+
+INVENTORY_FORMAT = "slotor-inventory"
+INVENTORY_FORMAT_VERSION = 1
+
+
+def inventory_to_json(catalog: Catalog, inventory: dict[str, int]) -> str:
+    """Inventory file: piece slug -> count, zero counts left out."""
+    data = {
+        "format": INVENTORY_FORMAT,
+        "version": INVENTORY_FORMAT_VERSION,
+        "catalog": catalog.name,
+        "pieces": {slug: n for slug, n in sorted(inventory.items()) if n > 0},
+    }
+    return json.dumps(data, indent=2)
+
+
+def inventory_from_json(catalog: Catalog, text: str) -> dict[str, int]:
+    """Read an inventory file, never trusted: unknown pieces and bad counts are refused."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"not a JSON file: {exc}") from exc
+    if not isinstance(data, dict) or data.get("format") != INVENTORY_FORMAT:
+        raise ValueError("not a slotor inventory file")
+    if data.get("version") != INVENTORY_FORMAT_VERSION:
+        raise ValueError(f"unsupported inventory file version: {data.get('version')!r}")
+    pieces = data.get("pieces")
+    if not isinstance(pieces, dict):
+        raise ValueError("inventory file has no 'pieces' object")
+    placeable = {p.slug for p in optimizable_pieces(catalog)}
+    unknown = sorted(set(pieces) - placeable)
+    if unknown:
+        raise ValueError(f"pieces that cannot be used: {unknown}")
+    for slug, count in pieces.items():
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise ValueError(f"quantity for {slug!r} must be a whole number >= 0, got {count!r}")
+    return inventory_from_rows(catalog, [[slug, count] for slug, count in pieces.items()])
+
+
+def write_inventory(catalog: Catalog, inventory: dict[str, int], directory) -> str:
+    """Write the inventory file into ``directory`` and return its path."""
+    folder = Path(directory)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "slotor-inventaire.json"
+    target.write_text(inventory_to_json(catalog, inventory), encoding="utf-8")
+    return str(target)
 
 
 def import_ta_export(catalog: Catalog, text: str) -> dict[str, int]:

@@ -8,8 +8,7 @@
       "counts": {
         "curve_r1_60": 13,
         "straight_345": 9,
-        "lane_change_double_2": 2,
-        "lane_change_double_1": 2,
+        "lane_change_double": 2,
         "control_unit": 1,
         "curve_r2_30": 6,
         "straight_115": 6
@@ -23,8 +22,7 @@
         "curve_r1_60": 12,
         "straight_345": 16,
         "control_unit": 1,
-        "lane_change_double_2": 2,
-        "lane_change_double_1": 2
+        "lane_change_double": 2
       }
     }
   ]

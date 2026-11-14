@@ -71,7 +71,6 @@ def test_unknown_slug_cannot_be_saved(seeded):
                 "straight_345",
                 "straight_115",
                 "control_unit",
-                "lane_change_double_1",
             ]
         ),
         st.integers(min_value=1, max_value=99),

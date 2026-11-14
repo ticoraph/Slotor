@@ -48,8 +48,8 @@ def test_empty_layout_is_invalid_when_a_loop_is_required():
 
 
 def test_unverified_piece_is_refused(catalog):
-    items = [(catalog.get("control_unit"), False)]
-    result = validate_layout(items, {"control_unit": 1})
+    items = [(catalog.get("hairpin"), False)]
+    result = validate_layout(items, {"hairpin": 1})
     assert IssueCode.UNVERIFIED_PIECE in result.codes
     assert result.score_mm == 0.0
 
@@ -236,7 +236,7 @@ def _golden(catalog, name):
 
 def test_golden_a_is_valid(catalog):
     circuit, items, inventory, start, (width, height) = _golden(catalog, "golden_a")
-    surface = Surface(width, height + circuit["control_unit_overhang_mm"])
+    surface = Surface(width, height)
     result = validate_layout(items, inventory, start=start, surface=surface)
     assert result.valid, result.issues
     assert result.score_mm > 0.0

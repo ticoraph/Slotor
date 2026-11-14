@@ -16,7 +16,14 @@ _REQUIRED_WHEN_VERIFIED: dict[str, tuple[str, ...]] = {
     "straight": ("length_mm", "width_mm"),
     "curve": ("radius_mm", "radius_ref", "turn_angle_deg", "width_mm"),
     "banked_curve": ("radius_mm", "radius_ref", "turn_angle_deg", "width_mm"),
+    # Special pieces (D40): a straight centerline, possibly with a body overhang on one side.
+    "start": ("length_mm", "width_mm"),
+    "lane_change": ("length_mm", "width_mm"),
+    "switch": ("length_mm", "width_mm"),
+    "control_unit": ("length_mm", "width_mm"),
 }
+# A lane-changing curve (``hand`` set) also needs the dimensions of its curve section.
+_REQUIRED_WITH_HAND = ("radius_mm", "radius_ref", "turn_angle_deg")
 
 _PIECE_COLUMNS = (
     "slug",
@@ -35,6 +42,8 @@ _PIECE_COLUMNS = (
     "level_out",
     "verified",
     "note",
+    "overhang_mm",
+    "hand",
 )
 
 
@@ -74,6 +83,8 @@ def validate_seed(data: dict[str, Any]) -> None:
                 raise SeedError(
                     f"piece {slug!r}: category {piece['category']!r} cannot be verified yet"
                 )
+            if piece.get("hand") is not None:
+                required = (*required, *_REQUIRED_WITH_HAND)
             missing = [f for f in required if piece.get(f) is None]
             if missing:
                 raise SeedError(f"verified piece {slug!r} lacks {', '.join(missing)}")

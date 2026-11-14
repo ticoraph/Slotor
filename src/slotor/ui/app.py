@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import gradio as gr
 
@@ -13,6 +14,9 @@ from slotor.catalog import Catalog
 
 BUDGETS = {"10 s": 10.0, "1 min": 60.0, "5 min": 300.0}
 POLL_SECONDS = 0.5
+_PHOTO_WIDTH_PX = 240
+LANE_SPACING_MM = 100.0  # slot-to-slot distance given by the user (not measured here)
+_MM_PER_CM = 10.0  # surface and margin are typed in cm; the service works in mm
 _USAGE_HEADERS = ["Référence", "Pièce", "Utilisées", "Disponibles", "Restantes"]
 _EMPTY_OUTPUT = ("", "", "", [], "", None, None)
 EFFORTS = {"rapide": "fast", "normal": "normal", "approfondie": "thorough"}
@@ -24,15 +28,46 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
     jobs: dict[str, service.OptimizationJob] = {}
     export_dir = Path(tempfile.mkdtemp(prefix="slotor-"))
 
-    def on_import(text: str):
+    photos = service.piece_photos(catalog)
+    pack_refs = service.piece_pack_refs(catalog)
+    if photos:
+        gr.set_static_paths(paths=[service.PHOTO_DIR])
+
+    def photo_rows(inventory: dict[str, int] | None = None) -> list[list[object]]:
+        """Inventory rows with the pack references and a thumbnail (display only, may be empty)."""
+        rows = []
+        for slug, name, quantity in service.inventory_rows(catalog, inventory):
+            path = photos.get(slug)
+            cell = (
+                f'<img src="/gradio_api/file={quote(str(path))}" alt="" width="{_PHOTO_WIDTH_PX}">'
+                if path
+                else ""
+            )
+            rows.append([slug, ", ".join(pack_refs.get(slug, ())), cell, name, quantity])
+        return rows
+
+    def on_save(rows):
         try:
-            inventory = service.import_ta_export(catalog, text or "")
+            inventory = service.inventory_from_rows(catalog, rows)
         except ValueError as exc:
             gr.Warning(str(exc))
-            return gr.update(), f"Import refusé : {exc}"
-        return service.inventory_rows(catalog, inventory), service.import_summary(
-            catalog, inventory
+            return None, f"Enregistrement refusé : {exc}"
+        count = sum(inventory.values())
+        return (
+            service.write_inventory(catalog, inventory, export_dir),
+            f"Inventaire prêt à télécharger : {count} pièces.",
         )
+
+    def on_load(path):
+        if not path:
+            return gr.update(), ""
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+            inventory = service.inventory_from_json(catalog, text)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            gr.Warning(str(exc))
+            return gr.update(), f"Chargement refusé : {exc}"
+        return photo_rows(inventory), f"Inventaire chargé : {sum(inventory.values())} pièces."
 
     def on_run(
         width,
@@ -53,9 +88,9 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
             previous.cancel()
         try:
             req = service.OptimizeRequest(
-                surface_width_mm=float(width),
-                surface_height_mm=float(height),
-                margin_mm=float(margin or 0),
+                surface_width_mm=float(width) * _MM_PER_CM,
+                surface_height_mm=float(height) * _MM_PER_CM,
+                margin_mm=float(margin or 0) * _MM_PER_CM,
                 inventory=service.inventory_from_rows(catalog, rows),
                 time_budget_s=BUDGETS[budget_label],
                 seed=int(seed or 0),
@@ -121,9 +156,9 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
             previous.cancel()
         try:
             req = service.PurchaseRequest(
-                surface_width_mm=float(width),
-                surface_height_mm=float(height),
-                margin_mm=float(margin or 0),
+                surface_width_mm=float(width) * _MM_PER_CM,
+                surface_height_mm=float(height) * _MM_PER_CM,
+                margin_mm=float(margin or 0) * _MM_PER_CM,
                 inventory=service.inventory_from_rows(catalog, inventory_rows),
                 prices=service.prices_from_rows(price_rows),
                 budget=float(budget or 0),
@@ -166,15 +201,15 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
         with gr.Tabs():
             with gr.Tab("Optimiser"), gr.Row():
                 with gr.Column(scale=1):
-                    width = gr.Number(3000, label="Largeur de la surface (mm)")
-                    height = gr.Number(1440, label="Profondeur de la surface (mm)")
-                    margin = gr.Number(0, label="Marge (mm)")
+                    width = gr.Number(300, label="Largeur de la surface (cm)")
+                    height = gr.Number(144, label="Profondeur de la surface (cm)")
+                    margin = gr.Number(0, label="Marge (cm)")
                     budget = gr.Dropdown(list(BUDGETS), value="10 s", label="Budget de calcul")
                     seed = gr.Number(0, precision=0, label="Graine (reproductibilité)")
                     top_k = gr.Slider(1, 5, value=3, step=1, label="Nombre de circuits proposés")
                     lane = gr.Number(
-                        None,
-                        label="Entraxe des fentes (mm), optionnel : active la longueur des voies",
+                        LANE_SPACING_MM,
+                        label="Entraxe des fentes (mm), pour la longueur des deux voies",
                     )
                     bridges = gr.Checkbox(
                         False,
@@ -188,22 +223,7 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                         precision=0,
                         label="Pièces surélevées au maximum (vide = illimité ; supports à prévoir)",
                     )
-                    inventory = gr.Dataframe(
-                        value=service.inventory_rows(catalog),
-                        headers=["Référence", "Pièce", "Quantité"],
-                        datatype=["str", "str", "number"],
-                        interactive=True,
-                        static_columns=[0, 1],
-                        column_widths=["30%", "45%", "25%"],
-                        wrap=True,
-                        label="Inventaire (quantité modifiable)",
-                        type="array",
-                    )
-                    ta_text = gr.Textbox(
-                        lines=6, label="Ou collez l'export texte de Track Architect"
-                    )
-                    import_btn = gr.Button("Importer l'export")
-                    import_msg = gr.Markdown()
+                    gr.Markdown("Les quantités se saisissent dans l'onglet **Inventaire**.")
                 with gr.Column(scale=2):
                     with gr.Row():
                         run_btn = gr.Button("Optimiser", variant="primary")
@@ -219,6 +239,26 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                         json_file = gr.File(label="Export JSON")
                         svg_file = gr.File(label="Export SVG")
 
+            with gr.Tab("Inventaire"):
+                inventory = gr.Dataframe(
+                    value=photo_rows(),
+                    headers=["Code", "Réf. article", "Photo", "Pièce", "Quantité"],
+                    datatype=["str", "str", "html", "str", "number"],
+                    interactive=True,
+                    static_columns=[0, 1, 2, 3],
+                    column_widths=["18%", "12%", "28%", "30%", "12%"],
+                    wrap=True,
+                    label="Inventaire (quantité modifiable)",
+                    type="array",
+                )
+                with gr.Row():
+                    save_btn = gr.Button("Enregistrer l'inventaire (JSON)")
+                    load_btn = gr.UploadButton(
+                        "Charger un inventaire (JSON)", file_types=[".json"], type="filepath"
+                    )
+                inventory_msg = gr.Markdown()
+                inventory_file = gr.File(label="Fichier d'inventaire", interactive=False)
+
             with gr.Tab("Que racheter ?"):
                 gr.Markdown(
                     "Combien de longueur gagne-t-on avec un budget de rails ? Saisissez le "
@@ -228,9 +268,9 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                 )
                 with gr.Row():
                     with gr.Column(scale=1):
-                        b_width = gr.Number(3000, label="Largeur de la surface (mm)")
-                        b_height = gr.Number(1440, label="Profondeur de la surface (mm)")
-                        b_margin = gr.Number(0, label="Marge (mm)")
+                        b_width = gr.Number(300, label="Largeur de la surface (cm)")
+                        b_height = gr.Number(144, label="Profondeur de la surface (cm)")
+                        b_margin = gr.Number(0, label="Marge (cm)")
                         b_budget = gr.Number(100, label="Budget d'achat")
                         b_support = gr.Number(
                             0, label="Prix d'un support de pont (compté par élément surélevé)"
@@ -285,7 +325,8 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                             label="Nomenclature du circuit obtenu", lines=8, interactive=False
                         )
 
-        import_btn.click(on_import, inputs=[ta_text], outputs=[inventory, import_msg])
+        save_btn.click(on_save, inputs=[inventory], outputs=[inventory_file, inventory_msg])
+        load_btn.upload(on_load, inputs=[load_btn], outputs=[inventory, inventory_msg])
         run_btn.click(
             on_run,
             inputs=[width, height, margin, budget, seed, top_k, lane, bridges, cap, inventory],

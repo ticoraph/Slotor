@@ -13,6 +13,7 @@ import pytest
 
 from slotor.catalog import Catalog
 from slotor.catalog.seed import read_seed
+from slotor.geometry import ToleranceConfig, local_geometry
 
 from .conftest import FIXTURES
 
@@ -24,13 +25,16 @@ def _fixture() -> dict:
 
 
 def _identified() -> list[dict]:
-    return [p for p in _fixture()["pieces"] if p["slug"] and p["slug"] != "control_unit"]
+    return [p for p in _fixture()["pieces"] if p["slug"]]
 
 
 def _predicted_bbox_cm(catalog: Catalog, slug: str, orientation: str) -> tuple[float, float]:
     piece = catalog.get(slug)
-    if piece.category == "straight":
-        return piece.length_mm / 10, piece.width_mm / 10
+    if piece.category != "curve":  # straights and special pieces (D40): box of the body outline
+        straight_first = piece.hand == "right"  # the captures show the straight section first
+        geometry = local_geometry(piece, straight_first, ToleranceConfig())
+        minx, miny, maxx, maxy = geometry.outline.bounds
+        return (maxx - minx) / 10, (maxy - miny) / 10
     assert piece.radius_ref == "outer_edge"
     outer = piece.radius_mm
     inner = outer - piece.width_mm
@@ -50,7 +54,9 @@ def _predicted_bbox_cm(catalog: Catalog, slug: str, orientation: str) -> tuple[f
 def test_catalog_reproduces_displayed_bounding_box(catalog, entry):
     width, height = _predicted_bbox_cm(catalog, entry["slug"], entry["orientation"])
     shown_w, shown_h = entry["bbox_cm"]
-    assert width == pytest.approx(shown_w, abs=_DISPLAY_TOL_CM)
+    # A length displayed in metres has a 1 cm step and is not always rounded to the nearest.
+    width_tol = entry.get("resolution_cm", 0.0) / 2 + _DISPLAY_TOL_CM
+    assert width == pytest.approx(shown_w, abs=width_tol)
     assert height == pytest.approx(shown_h, abs=_DISPLAY_TOL_CM)
 
 
@@ -74,9 +80,9 @@ def test_control_unit_extends_beyond_the_rail():
     assert cu["bbox_cm"][1] > 19.8  # wider than the rail: the block sticks out (footprint)
 
 
-def test_every_unidentified_piece_is_flagged_for_confirmation():
+def test_only_the_single_lane_straight_is_left_without_a_model():
     unidentified = [p for p in _fixture()["pieces"] if p["slug"] is None]
-    assert unidentified, "fixture should list the special pieces awaiting identification"
+    assert [p["label"] for p in unidentified] == ["single lane"]  # the only piece left (D40)
     assert all(p["bbox_cm"][0] > 0 and p["bbox_cm"][1] > 0 for p in unidentified)
 
 

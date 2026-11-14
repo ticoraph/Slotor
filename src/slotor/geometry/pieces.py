@@ -10,11 +10,16 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 
+from shapely import affinity
 from shapely.geometry import Polygon
 
 from slotor.catalog.model import PieceType
 from slotor.geometry.pose import Pose
 from slotor.geometry.tolerance import ToleranceConfig
+
+# Categories whose centerline is a straight line (D40): the body is the rail rectangle, widened on
+# one side by ``overhang_mm`` when the piece has one.
+STRAIGHT_LIKE = ("straight", "start", "lane_change", "switch", "control_unit")
 
 
 class GeometryError(ValueError):
@@ -28,14 +33,16 @@ class LevelMismatchError(GeometryError):
 @dataclass(frozen=True, slots=True)
 class LocalGeometry:
     slug: str
-    kind: str  # "straight" or "curve"
+    kind: str  # "straight", "curve" or "special" (D40)
     entry: Pose
     exit: Pose
     length_mm: float  # centerline length
     turn_rad: float  # signed, positive = left
     centerline_radius_mm: float | None  # None for a straight
-    width_mm: float
+    width_mm: float  # rail width at the connectors (a body overhang is in the outline only)
     outline: Polygon
+    # Centerline as ``(length_mm, signed turn_rad, radius_mm or None)`` runs, in travel order.
+    segments: tuple[tuple[float, float, float | None], ...] = ()
 
 
 def _require(piece: PieceType, *names: str) -> None:
@@ -75,25 +82,107 @@ def _arc_points(
     ]
 
 
+def has_geometry_model(piece: PieceType) -> bool:
+    """Whether ``local_geometry`` knows this kind of piece (its dimensions may still be missing)."""
+    return piece.category == "curve" or piece.category in STRAIGHT_LIKE
+
+
+def placements(piece: PieceType) -> tuple[bool, ...]:
+    """The distinct ``mirrored`` values worth trying for a piece.
+
+    A curve turns left or right. A piece with an overhang carries it on the left or on the right
+    of the travel direction (the same part turned end for end). A lane-changing curve is one rigid
+    part: unmirrored it turns left, mirrored it turns right, and its ``hand`` decides whether the
+    straight section is met first or last.
+    """
+    if piece.category == "curve":
+        return (False, True) if piece.mirrorable else (False,)
+    if piece.hand is not None or piece.overhang_mm is not None:
+        return (False, True)
+    return (False,)
+
+
+def _straight_like(piece: PieceType, mirrored: bool) -> LocalGeometry:
+    _require(piece, "length_mm", "width_mm")
+    length, width = piece.length_mm, piece.width_mm  # type: ignore[assignment]
+    left = right = width / 2
+    if piece.overhang_mm is not None:
+        if mirrored:
+            right += piece.overhang_mm
+        else:
+            left += piece.overhang_mm
+    outline = Polygon([(0, -right), (length, -right), (length, left), (0, left)])
+    return LocalGeometry(
+        piece.slug,
+        "straight" if piece.category == "straight" else "special",
+        Pose(0.0, 0.0, 0.0, piece.level_in),
+        Pose(length, 0.0, 0.0, piece.level_out),
+        length,
+        0.0,
+        None,
+        width,
+        outline,
+        ((length, 0.0, None),),
+    )
+
+
+def _lane_changing_curve(piece: PieceType, mirrored: bool, tol: ToleranceConfig) -> LocalGeometry:
+    """A straight section and a curve section sold as one rigid part (D40)."""
+    _require(piece, "length_mm", "turn_angle_deg")
+    if piece.hand not in ("left", "right"):
+        raise GeometryError(f"piece {piece.slug!r}: unsupported hand {piece.hand!r}")
+    rc = centerline_radius_mm(piece)
+    length, width = piece.length_mm, piece.width_mm  # type: ignore[assignment]
+    if rc - width / 2 <= 0:
+        raise GeometryError(f"piece {piece.slug!r}: inner radius is not positive")
+    turn = math.radians(piece.turn_angle_deg)  # type: ignore[arg-type]
+    sign = -1.0 if mirrored else 1.0  # turn direction as travelled
+    straight_first = (piece.hand == "left") == (not mirrored)
+    # Build the part straight section first; travelled the other way it turns the opposite side.
+    built = sign if straight_first else -sign
+    start = -built * math.pi / 2
+    outer = _arc_points(rc + width / 2, start, built * turn, tol.arc_sagitta_mm)
+    inner = _arc_points(rc - width / 2, start, built * turn, tol.arc_sagitta_mm)
+    ring = (
+        [(0.0, -built * width / 2)]
+        + [(length + x, y + built * rc) for x, y in outer]
+        + [(length + x, y + built * rc) for x, y in reversed(inner)]
+        + [(0.0, built * width / 2)]
+    )
+    outline = Polygon(ring)
+    end = Pose(length + rc * math.sin(turn), built * rc * (1 - math.cos(turn)), built * turn)
+    segments: tuple[tuple[float, float, float | None], ...] = (
+        (length, 0.0, None),
+        (rc * turn, sign * turn, rc),
+    )
+    if not straight_first:
+        # Same part travelled from its curve end: express it in the frame of that end, reversed.
+        outline = affinity.translate(outline, -end.x, -end.y)
+        outline = affinity.rotate(outline, -(end.theta + math.pi), origin=(0, 0), use_radians=True)
+        cos_t, sin_t = math.cos(-(end.theta + math.pi)), math.sin(-(end.theta + math.pi))
+        dx, dy = -end.x, -end.y  # the straight end, seen from the curve end
+        end = Pose(dx * cos_t - dy * sin_t, dx * sin_t + dy * cos_t, sign * turn)
+        segments = segments[::-1]
+    return LocalGeometry(
+        piece.slug,
+        "special",
+        Pose(0.0, 0.0, 0.0, piece.level_in),
+        Pose(end.x, end.y, sign * turn, piece.level_out),
+        length + rc * turn,
+        sign * turn,
+        None,
+        width,
+        outline,
+        segments,
+    )
+
+
 @lru_cache(maxsize=512)
 def local_geometry(piece: PieceType, mirrored: bool, tol: ToleranceConfig) -> LocalGeometry:
-    if piece.category == "straight":
-        _require(piece, "length_mm", "width_mm")
-        length, width = piece.length_mm, piece.width_mm  # type: ignore[assignment]
-        outline = Polygon(
-            [(0, -width / 2), (length, -width / 2), (length, width / 2), (0, width / 2)]
-        )
-        return LocalGeometry(
-            piece.slug,
-            "straight",
-            Pose(0.0, 0.0, 0.0, piece.level_in),
-            Pose(length, 0.0, 0.0, piece.level_out),
-            length,
-            0.0,
-            None,
-            width,
-            outline,
-        )
+    if piece.category in STRAIGHT_LIKE:
+        if piece.hand is not None:
+            return _lane_changing_curve(piece, mirrored, tol)
+        return _straight_like(piece, mirrored)
     if piece.category == "curve":
         _require(piece, "turn_angle_deg")
         rc = centerline_radius_mm(piece)
@@ -129,6 +218,7 @@ def local_geometry(piece: PieceType, mirrored: bool, tol: ToleranceConfig) -> Lo
             rc,
             width,
             Polygon(ring),
+            ((rc * turn, sweep, rc),),
         )
     raise GeometryError(
         f"piece {piece.slug!r} (category {piece.category!r}) has no geometry model yet"

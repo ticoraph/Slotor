@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from slotor.catalog.model import PieceType
-from slotor.geometry import Pose, ToleranceConfig, local_geometry
+from slotor.geometry import Pose, ToleranceConfig, local_geometry, placements
 from slotor.geometry.pose import wrap_angle
 from slotor.optimizers.problem import Problem, Solution, finalize, fits
 from slotor.optimizers.seeds import generate_seeds
@@ -179,7 +179,7 @@ def run_beam(
     piece_length = {slug: g.length_mm for slug, g in geometry.items()}
     piece_turn = {p.slug: (p.turn_angle_deg or 0.0) for p in pieces}
     min_width = min(g.width_mm for g in geometry.values())
-    options = {p.slug: ((False,) if p.category == "straight" else (False, True)) for p in pieces}
+    options = {p.slug: placements(p) for p in pieces}
     used0 = root.used
     left = {s: n - used0.get(s, 0) for s, n in stock.items()}
     remaining_length = sum(piece_length[s] * max(n, 0) for s, n in left.items())

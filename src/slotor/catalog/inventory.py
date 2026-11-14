@@ -2,7 +2,8 @@
 
 Export lines look like ``13x Curve 1/60 degrees, radius 39,6cm`` or ``9x Straight, 34,5cm``.
 A line is matched on its label (the text before ``, radius ...``) against ``PieceType.ta_label``.
-Unknown labels are refused, never guessed.
+Unknown labels are refused, never guessed. A piece made of several sections that go together
+(double lane change) is listed one line per section; the quantities must agree.
 When the line carries a radius it must agree with the catalog.
 """
 
@@ -12,7 +13,7 @@ import re
 import sqlite3
 from collections import Counter
 
-from slotor.catalog.model import Catalog
+from slotor.catalog.model import Catalog, PieceType
 
 
 class InventoryParseError(ValueError):
@@ -25,6 +26,8 @@ _LINE = re.compile(
     re.IGNORECASE,
 )
 _CM_TO_MM = 10.0
+# A piece sold as several sections is exported one line per section: ``label (1)|label (2)`` (D40).
+_PART_SEPARATOR = "|"
 
 
 def _normalize(label: str) -> str:
@@ -36,8 +39,13 @@ def parse_ta_export(text: str, catalog: Catalog, *, radius_tol_mm: float = 1.0) 
 
     ``radius_tol_mm`` covers the export's rounding (radii are printed in cm with one decimal).
     """
-    by_label = {_normalize(p.ta_label): p for p in catalog.pieces if p.ta_label}
-    counts: Counter[str] = Counter()
+    by_label: dict[str, tuple[PieceType, int]] = {}
+    for candidate in catalog.pieces:
+        for part, section in enumerate((candidate.ta_label or "").split(_PART_SEPARATOR)):
+            if section.strip():
+                by_label[_normalize(section)] = (candidate, part)
+    # counts per piece and per section label (most pieces have a single label, part 0)
+    parts: dict[str, Counter[int]] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
@@ -45,9 +53,10 @@ def parse_ta_export(text: str, catalog: Catalog, *, radius_tol_mm: float = 1.0) 
         if match is None:
             raise InventoryParseError(f"line {number}: cannot parse {line.strip()!r}")
         label = match["label"]
-        piece = by_label.get(_normalize(label))
-        if piece is None:
+        found = by_label.get(_normalize(label))
+        if found is None:
             raise InventoryParseError(f"line {number}: unknown piece label {label!r}")
+        piece, part = found
         if match["radius"] is not None:
             if piece.radius_mm is None:
                 raise InventoryParseError(
@@ -60,8 +69,19 @@ def parse_ta_export(text: str, catalog: Catalog, *, radius_tol_mm: float = 1.0) 
                     f"line {number}: radius {exported_mm:g} mm differs from catalog "
                     f"{piece.radius_mm:g} mm for {piece.slug!r}"
                 )
-        counts[piece.slug] += int(match["qty"])
-    return dict(counts)
+        parts.setdefault(piece.slug, Counter())[part] += int(match["qty"])
+
+    counts: dict[str, int] = {}
+    for slug, per_part in parts.items():
+        expected = len((catalog.get(slug).ta_label or "").split(_PART_SEPARATOR))
+        quantities = {per_part.get(part, 0) for part in range(expected)}
+        if len(quantities) != 1:
+            raise InventoryParseError(
+                f"{slug!r} is exported as {expected} sections that go together, but their "
+                f"quantities differ: {sorted(per_part.values())}"
+            )
+        counts[slug] = quantities.pop()
+    return counts
 
 
 def save_inventory(

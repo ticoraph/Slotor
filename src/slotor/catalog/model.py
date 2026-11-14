@@ -42,6 +42,10 @@ class PieceType:
     note: str | None
     # Derived level variants (bridges, D29) draw on the stock of another piece type.
     stock_slug: str | None = None
+    # Special pieces (D40). ``overhang_mm``: body beyond the rail on one side (pit lane, Control
+    # Unit). ``hand``: lane-changing curve, side it bends to when its straight section comes first.
+    overhang_mm: float | None = None
+    hand: str | None = None
 
     @property
     def inventory_key(self) -> str:

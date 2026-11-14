@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
-from slotor.optimizers import generate_seeds
+from slotor.optimizers import Problem, generate_seeds
 from slotor.report import (
     bill_of_materials,
     build_report,
@@ -24,9 +25,13 @@ from slotor.service import (
     build_problem,
     default_catalog,
     import_ta_export,
+    inventory_from_json,
     inventory_from_rows,
     inventory_rows,
     optimize,
+    piece_pack_refs,
+    piece_photos,
+    write_inventory,
 )
 
 from .test_optimizers import problem
@@ -44,13 +49,53 @@ def test_inventory_table_lists_only_optimizable_pieces(catalog):
     rows = inventory_rows(catalog)
     slugs = {row[0] for row in rows}
     assert {"straight_345", "curve_r1_60"} <= slugs
-    assert "control_unit" not in slugs and "bridge_deck" not in slugs
+    assert {"control_unit", "pit_lane", "lane_change_double"} <= slugs  # D40
+    assert "banked_r1_30" not in slugs and "bridge_deck" not in slugs
     assert all(row[2] == 0 for row in rows)
 
 
 def test_rows_round_trip_through_the_table(catalog):
     inventory = {"curve_r1_60": 6, "straight_345": 4}
     assert inventory_from_rows(catalog, inventory_rows(catalog, inventory)) == inventory
+
+
+def test_piece_photos_map_a_piece_to_the_photo_of_its_own_pack(catalog, tmp_path):
+    for ref in ("20509", "20601", "20571", "30356"):
+        (tmp_path / f"{ref}.jpg").write_bytes(b"jpg")
+    photos = piece_photos(catalog, tmp_path)
+    assert photos == {
+        "straight_345": tmp_path / "20509.jpg",  # first of the two straight packs
+        "curve_r1_60": tmp_path / "20571.jpg",
+        "pit_lane": tmp_path / "30356.jpg",
+    }
+    assert piece_photos(catalog, tmp_path / "missing") == {}
+    refs = piece_pack_refs(catalog)
+    assert refs["straight_345"] == ("20509", "20601") and "control_unit" not in refs
+
+
+def test_an_inventory_round_trips_through_its_json_file(catalog, tmp_path):
+    inventory = {"curve_r1_60": 6, "straight_345": 4}
+    path = write_inventory(catalog, {**inventory, "pit_lane": 0}, tmp_path)
+    text = Path(path).read_text(encoding="utf-8")
+    assert json.loads(text)["pieces"] == inventory  # zero counts are left out
+    assert inventory_from_json(catalog, text) == inventory
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("not json", "not a JSON file"),
+        ('{"format": "slotor-solution"}', "not a slotor inventory file"),
+        ('{"format": "slotor-inventory", "version": 99, "pieces": {}}', "version"),
+        ('{"format": "slotor-inventory", "version": 1, "pieces": {"flux": 1}}', "flux"),
+        ('{"format": "slotor-inventory", "version": 1, "pieces": {"banked_r1_30": 1}}', "banked"),
+        ('{"format": "slotor-inventory", "version": 1, "pieces": {"pit_lane": -1}}', "pit_lane"),
+        ('{"format": "slotor-inventory", "version": 1, "pieces": {"pit_lane": "2"}}', "pit_lane"),
+    ],
+)
+def test_a_bad_inventory_file_is_refused(catalog, text, message):
+    with pytest.raises(ValueError, match=message):
+        inventory_from_json(catalog, text)
 
 
 @pytest.mark.parametrize("bad", [-1, 1.5, "abc"])
@@ -98,7 +143,7 @@ def request(**changes) -> OptimizeRequest:
     ("changes", "message"),
     [
         ({"inventory": {}}, "empty"),
-        ({"inventory": {"control_unit": 1}}, "no piece"),
+        ({"inventory": {"banked_r1_30": 6}}, "no piece"),
         ({"time_budget_s": 0.0}, "time budget"),
         ({"top_k": 0}, "top_k"),
         ({"lane_spacing_mm": -3.0}, "lane spacing"),
@@ -148,7 +193,6 @@ def test_optimize_reports_progress_with_strictly_better_solutions(catalog):
 
 
 def test_optimize_without_any_loop_says_so(catalog):
-    from slotor.optimizers import Problem
     from slotor.validation import Surface
 
     prob = Problem(catalog, {"curve_r1_60": 2, "straight_345": 3}, Surface(3000, 2000))
@@ -226,14 +270,11 @@ def test_lane_lengths_need_the_spacing_and_follow_the_arc_radius(oval_solution):
 
 
 def test_unused_stock_and_ignored_pieces_appear_in_the_report():
-    prob = problem("golden_a")
+    base = problem("golden_a")
+    prob = Problem(base.catalog, {**base.inventory, "banked_r1_30": 6}, base.surface)
     solution = generate_seeds(prob)[0]
     report = build_report(solution, prob)
-    assert report.ignored == {
-        "control_unit": 1,
-        "lane_change_double_1": 2,
-        "lane_change_double_2": 2,
-    }
+    assert report.ignored == {"banked_r1_30": 6}
     assert "ignorées" in format_summary(report)
     assert any(row.left > 0 for row in report.usage)
 

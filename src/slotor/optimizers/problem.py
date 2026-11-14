@@ -14,9 +14,10 @@ from dataclasses import dataclass, field
 from slotor.catalog.bridges import variants_of
 from slotor.catalog.model import Catalog, PieceType
 from slotor.geometry import Pose, ToleranceConfig, build_track
-from slotor.geometry.pieces import GeometryError
+from slotor.geometry.pieces import GeometryError, has_geometry_model
 from slotor.validation import Surface, ValidationResult, validate_layout
 
+# Standard pieces only: the fixed action table of the RL study is built on them (D28, D40).
 SUPPORTED_CATEGORIES = ("straight", "curve")
 # The whole layout may be turned by a quarter turn: it then fits the transposed surface.
 _ORIENTATIONS_RAD = (0.0, math.pi / 2)
@@ -41,7 +42,7 @@ class Problem:
             if self.inventory[slug] <= 0 or slug not in self.catalog:
                 continue
             piece = self.catalog.get(slug)
-            if piece.verified and piece.category in SUPPORTED_CATEGORIES:
+            if piece.verified and has_geometry_model(piece):
                 pieces.append(piece)
         return tuple(pieces)
 

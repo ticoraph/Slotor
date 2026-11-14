@@ -85,8 +85,8 @@ def test_unknown_radius_reference_is_refused(catalog):
 
 
 def test_unsupported_category_is_refused(catalog):
-    with pytest.raises(GeometryError, match="control_unit"):
-        local_geometry(catalog.get("control_unit"), mirrored=False, tol=TOL)
+    with pytest.raises(GeometryError, match="banked_r1_30"):
+        local_geometry(catalog.get("banked_r1_30"), mirrored=False, tol=TOL)
 
 
 def test_level_mismatch_is_reported(catalog):

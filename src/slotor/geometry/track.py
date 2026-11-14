@@ -94,16 +94,16 @@ class Track:
         """
         total = 0.0
         for piece in self.pieces:
-            geom = piece.geometry
-            if geom.kind == "straight":
-                total += geom.length_mm
-                continue
-            radius = geom.centerline_radius_mm - offset_mm * math.copysign(1.0, geom.turn_rad)  # type: ignore[operator]
-            if radius <= 0:
-                raise GeometryError(
-                    f"lane offset {offset_mm} mm exceeds the radius of {geom.slug!r}"
-                )
-            total += radius * abs(geom.turn_rad)
+            for length, turn, centre_radius in piece.geometry.segments:
+                if centre_radius is None:
+                    total += length
+                    continue
+                radius = centre_radius - offset_mm * math.copysign(1.0, turn)
+                if radius <= 0:
+                    raise GeometryError(
+                        f"lane offset {offset_mm} mm exceeds the radius of {piece.geometry.slug!r}"
+                    )
+                total += radius * abs(turn)
         return total
 
 

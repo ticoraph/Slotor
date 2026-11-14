@@ -1,6 +1,6 @@
 {
-  "_comment": "Circuits d'or reconstruits a la main (D13) a partir des captures Track Architect de l'utilisateur ; aucune image committee (D17). 'sequence' = pieces dans l'ordre de parcours, 'L'/'R' = courbe a gauche/droite (miroir), '-' = droite. 'geometry_proxy' : pieces speciales dont la geometrie n'est pas dans le catalogue (non verifiees) ; le test les traite comme la piece indiquee (emprise 34,5 x 19,8 cm relevee dans Track Architect), UNIQUEMENT dans le test.",
-  "geometry_proxy": {"lane_change_double_1": "straight_345", "lane_change_double_2": "straight_345", "control_unit": "straight_345"},
+  "_comment": "Circuits d'or reconstruits a la main (D13) a partir des captures Track Architect de l'utilisateur ; aucune image committee (D17). 'sequence' = pieces dans l'ordre de parcours, 'L'/'R' = courbe a gauche/droite (miroir), '-' = droite ; pour une piece a debord (Control Unit), 'R' = debord a droite du sens de parcours, sinon a gauche. Depuis D40 les pieces speciales (double lane change 30347, Control Unit) ont leur geometrie dans le catalogue : 'geometry_proxy' est vide et l'emprise calculee inclut le bloc de la Control Unit (14,9 cm).",
+  "geometry_proxy": {},
   "circuits": [
     {
       "name": "golden_b",
@@ -16,12 +16,10 @@
             2680,
             1840
       ],
-      "control_unit_overhang_mm": 149,
       "expected_total_turn_deg": 0.0,
       "bbox_tolerance_mm": 12.0,
       "sequence": [
-        ["lane_change_double_1", ""],
-        ["lane_change_double_2", ""],
+        ["lane_change_double", ""],
         ["straight_345", ""],
         ["straight_345", ""],
         ["straight_345", ""],
@@ -44,8 +42,7 @@
         ["curve_r1_60", "R"],
         ["curve_r1_60", "R"],
         ["curve_r1_60", "R"],
-        ["lane_change_double_1", ""],
-        ["lane_change_double_2", ""],
+        ["lane_change_double", ""],
         ["straight_345", ""],
         ["straight_345", ""],
         ["straight_345", ""],
@@ -69,13 +66,12 @@
             3000,
             1440
       ],
-      "control_unit_overhang_mm": 149,
       "expected_total_turn_deg": 360.0,
       "bbox_tolerance_mm": 5.0,
       "sequence": [
         ["straight_345", ""],
         ["straight_345", ""],
-        ["control_unit", ""],
+        ["control_unit", "R"],
         ["straight_345", ""],
         ["straight_345", ""],
         ["curve_r1_60", "L"],
@@ -86,8 +82,7 @@
         ["curve_r1_60", "L"],
         ["straight_115", ""],
         ["curve_r1_60", "L"],
-        ["lane_change_double_1", ""],
-        ["lane_change_double_2", ""],
+        ["lane_change_double", ""],
         ["curve_r1_60", "R"],
         ["straight_345", ""],
         ["straight_345", ""],
@@ -104,8 +99,7 @@
         ["curve_r1_60", "L"],
         ["straight_115", ""],
         ["straight_115", ""],
-        ["lane_change_double_1", ""],
-        ["lane_change_double_2", ""],
+        ["lane_change_double", ""],
         ["curve_r2_30", "L"],
         ["curve_r2_30", "L"],
         ["curve_r2_30", "L"],

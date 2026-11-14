@@ -54,7 +54,8 @@ def test_options_are_the_packs_with_a_placeable_content():
     assert {"20509", "20601", "20571", "20572", "20573", "20577", "20578", "20611", "20612"} <= set(
         options
     )
-    assert "20517" not in options and "20574" not in options  # lane change, banked curves
+    assert {"20517", "30347", "30356"} <= set(options)  # special pieces are placeable (D40)
+    assert "20574" not in options and "30373" not in options  # banked curves, chicane
     assert all(o.price == 0 for o in options.values())  # the catalog has no prices (D5)
     assert options["20509"].as_dict() == {"straight_345": 4}
 
@@ -292,7 +293,7 @@ def test_a_bad_price_is_refused(bad):
     ("changes", "message"),
     [
         ({"prices": {}}, "price"),
-        ({"prices": {"20517": 5.0}}, "price|cannot be planned"),
+        ({"prices": {"20574": 5.0}}, "price|cannot be planned"),
         ({"budget": 0.0}, "budget"),
         ({"effort": "instant"}, "effort"),
         ({"margin_mm": 900.0}, "surface"),
