@@ -10,13 +10,14 @@ from gradio_client import Client
 
 from slotor import service
 from slotor.ui import build_ui
+from slotor.ui.app import load_ui_state, write_ui_state
 
 HEADERS = ["Code", "Réf. article", "Photo", "Pièce", "Quantité"]
 
 
 @pytest.fixture(scope="module")
-def client():
-    demo = build_ui().queue()
+def client(tmp_path_factory):
+    demo = build_ui(state_path=tmp_path_factory.mktemp("ui") / "state.json").queue()
     _, url, _ = demo.launch(prevent_thread_lock=True, server_name="127.0.0.1", quiet=True)
     try:
         yield Client(url, verbose=False)
@@ -33,10 +34,32 @@ def table(inventory: dict[str, int]) -> dict:
 
 
 def run(
-    client, inventory, *, width=150, height=80, budget="10 s", lane=None, bridges=False, cap=None
+    client,
+    inventory,
+    *,
+    width=150,
+    height=80,
+    budget="10 s",
+    lane=None,
+    min_straight=0,
+    bridges=False,
+    bridge_crossings=1,
+    cap=None,
 ):
     return client.predict(
-        width, height, 0, budget, 0, 2, lane, bridges, cap, table(inventory), api_name="/on_run"
+        width,
+        height,
+        0,
+        budget,
+        0,
+        2,
+        lane,
+        min_straight,
+        bridges,
+        bridge_crossings,
+        cap,
+        table(inventory),
+        api_name="/on_run",
     )
 
 
@@ -60,8 +83,20 @@ def test_running_the_oval_kit_returns_a_drawing_a_parts_list_and_exports(client)
 
 
 def test_the_lane_spacing_field_turns_on_the_two_lane_lengths(client):
-    summary = run(client, {"curve_r1_60": 6, "straight_345": 4}, lane=60)[1]
+    summary = run(client, {"curve_r1_60": 6, "straight_345": 4}, lane=6)[1]
     assert "Voie gauche" in summary and "voie droite" in summary
+
+
+def test_the_minimum_straight_is_exported_and_enforced(client):
+    _, _, _, _, _, json_path, _ = run(
+        client,
+        {"curve_r1_60": 6, "straight_345": 6},
+        width=180,
+        height=100,
+        min_straight=3,
+    )
+    data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+    assert data["min_straight_elements"] == 3
 
 
 def test_a_roomy_inventory_gives_several_valid_loops(client):
@@ -97,13 +132,70 @@ def test_stop_without_a_running_job_is_harmless(client):
     client.predict(api_name="/on_stop")
 
 
-def test_the_server_is_not_exposed_beyond_loopback():
-    demo = build_ui()
+def test_the_server_is_not_exposed_beyond_loopback(tmp_path):
+    demo = build_ui(state_path=tmp_path / "state.json")
     _, url, _ = demo.launch(prevent_thread_lock=True, server_name="127.0.0.1", quiet=True)
     try:
         assert url.startswith("http://127.0.0.1")
     finally:
         demo.close()
+
+
+def test_local_inventory_and_optimizer_parameters_round_trip(tmp_path):
+    catalog = service.default_catalog()
+    path = tmp_path / "slotor-ui-state.json"
+    optimizer = {
+        "width_cm": 320.0,
+        "height_cm": 200.0,
+        "margin_cm": 10.0,
+        "budget": "1 min",
+        "seed": 42,
+        "top_k": 4,
+        "lane_spacing_cm": 10.0,
+        "min_straight_elements": 5,
+        "allow_bridges": True,
+        "bridge_crossings": 2,
+        "max_elevated": 12,
+    }
+    inventory = {"curve_r1_60": 20, "straight_345": 27, "pit_lane": 1}
+
+    write_ui_state(catalog, path, optimizer, inventory)
+    restored, restored_inventory, message = load_ui_state(catalog, path)
+
+    assert restored == optimizer
+    assert restored_inventory == inventory
+    assert "restaurés" in message
+
+
+def test_a_broken_local_state_falls_back_to_defaults(tmp_path):
+    path = tmp_path / "slotor-ui-state.json"
+    path.write_text("not JSON", encoding="utf-8")
+
+    restored, inventory, message = load_ui_state(service.default_catalog(), path)
+
+    assert restored["width_cm"] == 300.0 and restored["budget"] == "10 s"
+    assert inventory == {}
+    assert "ignorée" in message
+
+
+def test_local_state_migrates_lane_spacing_from_mm_to_cm(tmp_path):
+    path = tmp_path / "slotor-ui-state.json"
+    path.write_text(
+        json.dumps(
+            {
+                "format": "slotor-ui-state",
+                "version": 1,
+                "inventory": {},
+                "optimizer": {"lane_spacing_mm": 100.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    restored, _, _ = load_ui_state(service.default_catalog(), path)
+
+    assert restored["lane_spacing_cm"] == 10.0
+    assert restored["bridge_crossings"] == 1
 
 
 def test_the_bridge_option_produces_an_actual_bridge(client):

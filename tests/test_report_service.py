@@ -147,6 +147,8 @@ def request(**changes) -> OptimizeRequest:
         ({"time_budget_s": 0.0}, "time budget"),
         ({"top_k": 0}, "top_k"),
         ({"lane_spacing_mm": -3.0}, "lane spacing"),
+        ({"min_straight_elements": -1}, "min_straight_elements"),
+        ({"bridge_crossings": 4}, "bridge_crossings"),
         ({"margin_mm": 900.0}, "surface"),
     ],
 )

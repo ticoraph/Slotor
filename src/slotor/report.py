@@ -161,6 +161,8 @@ def solution_to_json(
         },
         "inventory": dict(sorted(problem.inventory.items())),
         "bridges": problem.bridges,
+        "bridge_crossings": problem.bridge_crossings,
+        "min_straight_elements": problem.min_straight_elements,
         "centerline_length_mm": solution.length_mm,
         "lane_spacing_mm": lane_spacing_mm,
         "lane_lengths_mm": list(report.lane_lengths_mm) if report.lane_lengths_mm else None,

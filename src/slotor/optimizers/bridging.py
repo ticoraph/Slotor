@@ -17,7 +17,7 @@ from collections.abc import Sequence
 
 from shapely import STRtree
 
-from slotor.catalog.bridges import DECK, is_raisable
+from slotor.catalog.bridges import DECK, DECK_LEVEL, is_raisable
 from slotor.catalog.model import PieceType
 from slotor.geometry import Pose, ToleranceConfig, build_track
 from slotor.geometry.pieces import GeometryError, centerline_radius_mm
@@ -26,7 +26,9 @@ from slotor.validation.rules import bodies_collide, make_body
 
 _UP = ("@u0", "@u1", "@u2")
 _DOWN = ("@d2", "@d1", "@d0")
-_DECK_SIZES = (1, 2)  # a deck is one element or more; two cover a crossing that straddles a joint
+# A single climb may carry a continuous deck across several nearby ground strands before the
+# descent. One element handles the usual crossing, two handle a crossing on a joint, and three
+# let the same bridge span up to three nearby strands without creating another climb/descent.
 _MAX_BRIDGES = 3
 Items = list[tuple[PieceType, bool]]
 
@@ -82,7 +84,7 @@ def convert_to_bridges(
     """Valid bridged solutions made from a closed flat loop whose collisions are crossings.
 
     ``items`` is a chain of base pieces. Each crossing is resolved by lifting one of the two
-    strands (trying each piece of the pair, and decks of one or two elements); resolutions are
+    strands (trying each piece of the pair, and decks of one to three elements); resolutions are
     explored depth-first up to three bridges. Candidates are validated on the surface by
     ``finalize``; the longest ``limit`` distinct ones are returned.
     """
@@ -104,7 +106,7 @@ def convert_to_bridges(
         i, j = pairs[0]
         tried: set[tuple[int, ...]] = set()
         for anchor in (i, j):
-            for size in _DECK_SIZES:
+            for size in (problem.bridge_crossings,):
                 for shift in range(size):
                     deck = tuple((anchor - shift + k) % len(current) for k in range(size))
                     if deck in tried:
@@ -115,7 +117,34 @@ def convert_to_bridges(
                         explore(lifted, depth + 1)
 
     explore(start, 0)
-    ranked = sorted(found.values(), key=lambda s: (-s.length_mm, s.n_pieces))
+
+    def bridge_count(solution: Solution) -> int:
+        return sum(
+            1
+            for piece, _ in solution.items
+            if piece.level_in < DECK_LEVEL and piece.level_out == DECK_LEVEL
+        )
+
+    def elevated_count(solution: Solution) -> int:
+        return sum(1 for piece, _ in solution.items if piece.level_in or piece.level_out)
+
+    def deck_count(solution: Solution) -> int:
+        return sum(
+            1 for piece, _ in solution.items if piece.level_in == piece.level_out == DECK_LEVEL
+        )
+
+    # At equal length, prefer one continuous bridge over several short bridges, then keep its deck
+    # raised for longer. This makes one climb span several nearby ground strands before descending.
+    ranked = sorted(
+        found.values(),
+        key=lambda s: (
+            -s.length_mm,
+            bridge_count(s),
+            -deck_count(s),
+            elevated_count(s),
+            s.n_pieces,
+        ),
+    )
     return ranked[:limit]
 
 
@@ -189,6 +218,43 @@ def figure_s_layouts(problem: Problem, max_rows: int = 9) -> list[Items]:
     return layouts
 
 
+def standard_figure_eight_layouts(problem: Problem, max_rows: int = 9) -> list[Items]:
+    """Rotationally symmetric figure-eights with one central crossing, longest first."""
+    if problem.bridge_crossings != 1:
+        return []
+    stock = problem.stock
+    straight = problem.catalog.get("straight_345") if "straight_345" in stock else None
+    if straight is None:
+        return []
+    layouts: list[Items] = []
+    for curve in problem.flat_usable:
+        per_unit = _unit_curves(curve) if curve.category == "curve" else None
+        if per_unit is None or stock[curve.slug] < 12 * per_unit:
+            continue
+        for first_row, second_row, diagonal in itertools.product(
+            range(max_rows), range(max_rows), (1, 2, 3)
+        ):
+            shape = (
+                first_row,
+                second_row,
+                first_row,
+                second_row,
+                diagonal,
+                diagonal,
+            )
+            if sum(shape) > stock["straight_345"]:
+                continue
+            items = _figure_s_items(curve, per_unit, straight, shape)
+            if not _closes(items, problem.tol):
+                continue
+            track = build_track(items, tol=problem.tol)
+            minx, miny, maxx, maxy = track.bounds
+            if fits((maxx - minx, maxy - miny), problem.inner_size_mm):
+                layouts.append(items)
+    layouts.sort(key=lambda it: -sum(local_length(p, m, problem.tol) for p, m in it))
+    return layouts
+
+
 def local_length(piece: PieceType, mirrored: bool, tol: ToleranceConfig) -> float:
     from slotor.geometry import local_geometry
 
@@ -196,13 +262,30 @@ def local_length(piece: PieceType, mirrored: bool, tol: ToleranceConfig) -> floa
 
 
 def bridge_seeds(problem: Problem, limit: int = 3, candidates: int = 40) -> list[Solution]:
-    """Validated bridged loops from figure-S layouts, longest first (empty without bridges)."""
+    """Validated bridge starts: a standard eight first, then broader figure-S variants."""
     if not problem.bridges:
         return []
     seeds: dict[tuple, Solution] = {}
-    for items in figure_s_layouts(problem)[:candidates]:
+    standard = standard_figure_eight_layouts(problem)
+    general = figure_s_layouts(problem)
+    standard_keys = {
+        tuple((piece.slug, mirrored) for piece, mirrored in items) for items in standard
+    }
+    ordered = [
+        *standard,
+        *(items for items in general if tuple((p.slug, m) for p, m in items) not in standard_keys),
+    ]
+    standard_seed_added = False
+    for items in ordered[:candidates]:
         for solution in convert_to_bridges(problem, items, limit=1):
             seeds.setdefault(tuple(solution.slugs), solution)
-        if len(seeds) >= limit:
+            if items in standard:
+                standard_seed_added = True
+        if len(seeds) >= limit and (standard_seed_added or not standard):
             break
-    return sorted(seeds.values(), key=lambda s: (-s.length_mm, s.n_pieces))[:limit]
+    values = list(seeds.values())
+    if standard_seed_added:
+        first = values[0]
+        rest = sorted(values[1:], key=lambda s: (-s.length_mm, s.n_pieces))
+        return [first, *rest][:limit]
+    return sorted(values, key=lambda s: (-s.length_mm, s.n_pieces))[:limit]

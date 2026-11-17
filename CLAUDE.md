@@ -14,8 +14,8 @@ Documents de référence (à lire avant de travailler) :
 ## État du projet
 
 Phases 0 à 8 faites (état au 2026-11-14 : 357 tests verts, ruff propre). Réserves :
-- **Ponts (phase 6)** : modèle et validateur faits (D29, D30 : 3 éléments pour monter, ≥ 1 de tablier, 3 pour descendre) ; graines à pont
-  D31 (formes en S) : beam et LNS seuls n'en trouvent pas. **Aucun circuit à pont n'a été monté physiquement.**
+- **Ponts (phase 6)** : modèle et validateur faits (D29, D30 : 3 éléments pour monter, 1 à 3 branches franchies, 3 pour descendre) ; graines à pont
+  D31 (8 standard prioritaire, puis formes en S) : beam et LNS seuls n'en trouvent pas. **Aucun circuit à pont n'a été monté physiquement.**
 - **RL (phase 7, D28)** : le RL fait moins bien que la LNS à budget égal (`benchmarks/REPORT.md`) ; la formulation (c) n'est pas faite.
 - **M1 (montage physique d'un circuit à plat)** : pas fait ; les cotes restent celles de Track Architect (D21, D22).
 - **Phase 8 (D32)** : planificateur glouton `slotor.purchase`, sans garantie d'optimum, prix saisis par l'utilisateur.

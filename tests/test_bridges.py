@@ -467,6 +467,32 @@ def test_conversion_turns_the_crossing_into_a_valid_bridge(bridge_problem):
     assert best.start.level == 0
 
 
+def test_a_bridge_counts_the_actual_ground_branch_it_crosses(bridge_problem):
+    from slotor.optimizers.problem import bridge_profiles
+
+    solution = make_solution(bridge_problem, golden_items(bridge_problem), golden_start())
+    assert solution is not None and solution.validation.track is not None
+    assert bridge_profiles(solution.validation.track, bridge_problem.tol) == [(1, 1)]
+
+
+def test_two_requested_crossings_reject_a_one_crossing_layout(bridge_problem):
+    from slotor.optimizers import convert_to_bridges
+
+    problem = dataclasses.replace(bridge_problem, bridge_crossings=2)
+    assert convert_to_bridges(problem, golden_b_flat_items()) == []
+
+
+def test_result_reports_when_the_requested_bridge_was_not_found(bridge_problem):
+    from slotor.service import optimize
+
+    problem = dataclasses.replace(bridge_problem, bridge_crossings=2)
+    result = optimize(problem, seed=0, time_budget_s=0.5, top_k=1)
+
+    assert result.top
+    assert not any(p.level_in or p.level_out for p, _ in result.best.items)
+    assert "Aucun pont franchissant 2 branche(s)" in result.message
+
+
 def test_conversion_leaves_a_crossing_free_loop_flat():
     from slotor.optimizers import convert_to_bridges
 
@@ -488,6 +514,20 @@ def test_a_window_with_a_short_piece_cannot_be_lifted(bridge_problem):
     assert _lift(bridge_problem, items, deck) is None  # a 1/3 straight cannot climb
 
 
+def test_one_climb_can_carry_a_three_element_deck(bridge_problem):
+    from slotor.optimizers.bridging import _lift
+
+    items = golden_b_flat_items()
+    first = fixture()["bridge_indices"][3]
+    lifted = _lift(bridge_problem, items, (first, first + 1, first + 2))
+
+    assert lifted is not None
+    elevated = [
+        piece.slug.partition("@")[2] for piece, _ in lifted if piece.level_in or piece.level_out
+    ]
+    assert elevated == ["u0", "u1", "u2", "deck", "deck", "deck", "d2", "d1", "d0"]
+
+
 def test_a_loop_too_short_for_a_bridge_cannot_be_lifted(bridge_problem):
     from slotor.optimizers.bridging import _lift
 
@@ -496,13 +536,20 @@ def test_a_loop_too_short_for_a_bridge_cannot_be_lifted(bridge_problem):
 
 
 def test_bridge_seeds_exist_only_when_bridges_are_allowed(bridge_problem):
-    from slotor.optimizers import bridge_seeds
+    from slotor.optimizers import bridge_seeds, convert_to_bridges, standard_figure_eight_layouts
 
     flat = dataclasses.replace(bridge_problem, bridges=False)
     assert bridge_seeds(flat) == []
+    standard = standard_figure_eight_layouts(bridge_problem)
+    standard_solutions = [
+        solution
+        for items in standard
+        for solution in convert_to_bridges(bridge_problem, items, limit=1)
+    ]
+    assert standard_solutions
     seeds = bridge_seeds(bridge_problem)
     assert seeds and all(s.validation.valid for s in seeds)
-    assert seeds[0].length_mm == pytest.approx(fixture()["length_mm"])
+    assert seeds[0].slugs in {solution.slugs for solution in standard_solutions}
 
 
 def test_a_bridged_seed_beats_every_flat_seed_on_the_golden_b_inventory():
@@ -512,7 +559,7 @@ def test_a_bridged_seed_beats_every_flat_seed_on_the_golden_b_inventory():
     problem = Problem(cached_catalog(), inventory, Surface(2680, 1840), bridges=True)
     flat_best = generate_seeds(problem)[0].length_mm
     seeds = bridge_seeds(problem)
-    assert seeds and seeds[0].length_mm > flat_best + 1000.0
+    assert seeds and max(seed.length_mm for seed in seeds) > flat_best + 1000.0
     for seed in seeds:
         assert_valid_closed(problem, seed)
         assert sum(1 for p, _ in seed.items if p.level_in or p.level_out) == 7
@@ -524,6 +571,11 @@ def test_the_elevated_cap_limits_the_bridged_seeds():
     inventory = {"curve_r1_60": 12, "straight_345": 16, ELEVATED_KEY: 6}
     problem = Problem(cached_catalog(), inventory, Surface(2680, 1840), bridges=True)
     assert bridge_seeds(problem) == []  # a bridge needs seven elevated elements
+
+    capped = dataclasses.replace(problem, inventory={**inventory, ELEVATED_KEY: 7})
+    seeds = bridge_seeds(capped)
+    assert seeds
+    assert all(sum(1 for p, _ in seed.items if p.level_in or p.level_out) == 7 for seed in seeds)
 
 
 def test_lns_starts_from_the_bridged_seed_and_never_loses_it():

@@ -177,6 +177,8 @@ class OptimizeRequest:
     lane_spacing_mm: float | None = None
     allow_bridges: bool = False
     max_elevated: int | None = None  # cap on raised pieces and ramps (None: unlimited)
+    min_straight_elements: int = 0
+    bridge_crossings: int = 1
 
 
 def build_problem(catalog: Catalog, request: OptimizeRequest) -> Problem:
@@ -186,6 +188,10 @@ def build_problem(catalog: Catalog, request: OptimizeRequest) -> Problem:
         raise ValueError("top_k must be between 1 and 10")
     if request.lane_spacing_mm is not None and request.lane_spacing_mm <= 0:
         raise ValueError("lane spacing must be positive")
+    if request.min_straight_elements < 0:
+        raise ValueError("min_straight_elements must be >= 0")
+    if not 1 <= request.bridge_crossings <= 3:
+        raise ValueError("bridge_crossings must be between 1 and 3")
     inventory = {slug: n for slug, n in request.inventory.items() if n > 0}
     if not inventory:
         raise ValueError("the inventory is empty")
@@ -197,7 +203,14 @@ def build_problem(catalog: Catalog, request: OptimizeRequest) -> Problem:
         if request.max_elevated < 0:
             raise ValueError("max_elevated must be >= 0")
         inventory[ELEVATED_KEY] = request.max_elevated
-    problem = Problem(catalog, inventory, surface, bridges=request.allow_bridges)
+    problem = Problem(
+        catalog,
+        inventory,
+        surface,
+        bridges=request.allow_bridges,
+        min_straight_elements=request.min_straight_elements,
+        bridge_crossings=request.bridge_crossings,
+    )
     if not problem.usable:
         raise ValueError("no piece of the inventory can be used (none has a geometry model)")
     return problem
@@ -271,6 +284,15 @@ def optimize(
         offer(seeds[0], "seed")
         stages.append(("seed", seeds[0].length_mm))
 
+    # With bridges enabled, establish the standard figure-eight incumbent before spending time on
+    # the flat beam search. Broader bridge and flat starts are still retained for comparison.
+    bridged = bridge_seeds(problem, limit=max(2, top_k // 2)) if problem.bridges else []
+    for solution in bridged:
+        candidates.append(solution)
+        offer(solution, "bridge")
+    if bridged:
+        stages.append(("bridge", bridged[0].length_mm))
+
     beam_budget = max(0.05, time_budget_s * _BEAM_SHARE)
     # The Beam Search runs on the ground only (bridges multiply its branching); the LNS then
     # explores ramps and decks starting from its result.
@@ -288,12 +310,6 @@ def optimize(
         candidates.append(beam.best)
         stages.append(("beam", beam.best.length_mm))
 
-    bridged = bridge_seeds(problem, limit=max(1, top_k // 2)) if problem.bridges else []
-    for solution in bridged:
-        candidates.append(solution)
-        offer(solution, "bridge")
-    if bridged:
-        stages.append(("bridge", bridged[0].length_mm))
     # LNS runs start from distinct loops: bridged seeds first, then the beam result, then seeds.
     starts: list[Solution] = list(bridged)
     starts += [s for s in ([beam.best] if beam.best else [])]
@@ -338,6 +354,10 @@ def optimize(
         message = (
             f"{len(top)} circuit(s) valide(s), le plus long fait {top[0].length_mm / 1000:.3f} m."
         )
+        if problem.bridges and not any(_has_bridge(solution) for solution in top):
+            message += (
+                f" Aucun pont franchissant {problem.bridge_crossings} branche(s) n'a été trouvé."
+            )
         if bound_reached():
             message += " Tout l'inventaire est utilisé : impossible de faire plus long."
     else:

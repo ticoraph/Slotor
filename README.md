@@ -26,7 +26,7 @@ under an equal-budget protocol.
 | Seeds, Beam Search, LNS | done |
 | Special pieces (lane changes, lane-changing curves, pit lane, narrow sections, start line, Control Unit) | placeable, modelled by their Track Architect footprint; driving direction is not modelled |
 | Local Gradio UI (optimize, then "what to buy?") | done |
-| Bridges (3 elements up, at least 1 deck, 3 down) | validator done; the optimizer only finds bridged loops from figure-S seeds; **no bridged loop has been built physically yet** |
+| Bridges (3 elements up, 1–3 deck crossings, 3 down) | validator done; a standard figure-eight seed is tried first, then broader figure-S variants; **no bridged loop has been built physically yet** |
 | "Which packs to buy?" (greedy planner around the optimizers, prices entered by the user) | done, no optimality guarantee |
 | RL study and benchmark | done, negative result (below) |
 
@@ -54,6 +54,10 @@ The interface has three tabs:
   unversioned `medias/carrera_products/<pack ref>.jpg` exists.
 - **What to buy?**: enter a price for each official pack you would consider and a budget; the planner proposes purchases
   that lengthen the loop the most, with the shopping list and the loop before and after.
+
+The Optimize inputs and inventory are saved automatically to the local, unversioned
+`outputs/slotor-ui-state.json` file and restored the next time the interface starts. The Inventory
+tab's JSON buttons remain available for named backups and transfers.
 
 ## Development
 

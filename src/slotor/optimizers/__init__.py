@@ -1,7 +1,11 @@
 """Optimizers: closed seeds, Beam Search (phase 3), LNS (phase 4)."""
 
 from slotor.optimizers.beam import BeamConfig, SearchResult, beam_search, can_still_close
-from slotor.optimizers.bridging import bridge_seeds, convert_to_bridges
+from slotor.optimizers.bridging import (
+    bridge_seeds,
+    convert_to_bridges,
+    standard_figure_eight_layouts,
+)
 from slotor.optimizers.lns import LNSConfig, LNSResult, lns
 from slotor.optimizers.problem import Problem, Solution, finalize, make_solution
 from slotor.optimizers.seeds import generate_seeds
@@ -21,4 +25,5 @@ __all__ = [
     "generate_seeds",
     "lns",
     "make_solution",
+    "standard_figure_eight_layouts",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 from pathlib import Path
@@ -21,10 +22,101 @@ _USAGE_HEADERS = ["Référence", "Pièce", "Utilisées", "Disponibles", "Restant
 _EMPTY_OUTPUT = ("", "", "", [], "", None, None)
 EFFORTS = {"rapide": "fast", "normal": "normal", "approfondie": "thorough"}
 PURCHASE_BUDGETS = {"1 min": 60.0, "5 min": 300.0, "15 min": 900.0}
+UI_STATE_FORMAT = "slotor-ui-state"
+UI_STATE_VERSION = 1
+DEFAULT_UI_STATE_PATH = Path(__file__).resolve().parents[3] / "outputs" / "slotor-ui-state.json"
+
+_OPTIMIZER_DEFAULTS = {
+    "width_cm": 300.0,
+    "height_cm": 144.0,
+    "margin_cm": 0.0,
+    "budget": "10 s",
+    "seed": 0,
+    "top_k": 3,
+    "lane_spacing_cm": LANE_SPACING_MM / _MM_PER_CM,
+    "min_straight_elements": 0,
+    "allow_bridges": False,
+    "bridge_crossings": 1,
+    "max_elevated": None,
+}
 
 
-def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
+def load_ui_state(catalog: Catalog, path: Path) -> tuple[dict[str, object], dict[str, int], str]:
+    """Load trusted-local UI state defensively; bad files fall back to defaults."""
+    defaults = dict(_OPTIMIZER_DEFAULTS)
+    if not path.is_file():
+        return defaults, {}, ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("format") != UI_STATE_FORMAT or data.get("version") != UI_STATE_VERSION:
+            raise ValueError("format ou version incompatible")
+        raw_inventory = data.get("inventory", {})
+        if not isinstance(raw_inventory, dict):
+            raise ValueError("inventaire invalide")
+        inventory = service.inventory_from_rows(
+            catalog, [[slug, count] for slug, count in raw_inventory.items()]
+        )
+        raw = data.get("optimizer", {})
+        if not isinstance(raw, dict):
+            raise ValueError("paramètres invalides")
+        # Version 1 initially stored this display value in millimetres. Keep existing local state.
+        if "lane_spacing_cm" not in raw and "lane_spacing_mm" in raw:
+            raw["lane_spacing_cm"] = float(raw["lane_spacing_mm"]) / _MM_PER_CM
+        state = {**defaults, **{key: raw[key] for key in defaults.keys() & raw.keys()}}
+        state["width_cm"] = float(state["width_cm"])
+        state["height_cm"] = float(state["height_cm"])
+        state["margin_cm"] = float(state["margin_cm"])
+        if state["width_cm"] <= 0 or state["height_cm"] <= 0 or state["margin_cm"] < 0:
+            raise ValueError("dimensions invalides")
+        if state["budget"] not in BUDGETS:
+            raise ValueError("budget de calcul invalide")
+        state["seed"] = int(state["seed"])
+        state["top_k"] = int(state["top_k"])
+        if not 1 <= state["top_k"] <= 5:
+            raise ValueError("nombre de circuits invalide")
+        lane = state["lane_spacing_cm"]
+        state["lane_spacing_cm"] = None if lane in (None, "") else float(lane)
+        straight = int(state["min_straight_elements"])
+        if straight < 0:
+            raise ValueError("ligne droite minimale invalide")
+        state["min_straight_elements"] = straight
+        state["allow_bridges"] = bool(state["allow_bridges"])
+        state["bridge_crossings"] = int(state["bridge_crossings"])
+        if not 1 <= state["bridge_crossings"] <= 3:
+            raise ValueError("nombre de branches franchies invalide")
+        cap = state["max_elevated"]
+        state["max_elevated"] = None if cap in (None, "") else int(cap)
+        if state["max_elevated"] is not None and state["max_elevated"] < 0:
+            raise ValueError("limite de pont invalide")
+        return state, inventory, f"Paramètres locaux restaurés depuis {path}."
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, AttributeError) as exc:
+        return defaults, {}, f"Sauvegarde locale ignorée ({exc})."
+
+
+def write_ui_state(
+    catalog: Catalog,
+    path: Path,
+    optimizer: dict[str, object],
+    inventory: dict[str, int],
+) -> None:
+    """Atomically persist inventory and optimizer inputs on the local machine."""
+    data = {
+        "format": UI_STATE_FORMAT,
+        "version": UI_STATE_VERSION,
+        "catalog": catalog.name,
+        "inventory": {slug: count for slug, count in sorted(inventory.items()) if count > 0},
+        "optimizer": optimizer,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> gr.Blocks:
     catalog = catalog or service.default_catalog()
+    state_path = DEFAULT_UI_STATE_PATH if state_path is None else state_path
+    saved, saved_inventory, restore_message = load_ui_state(catalog, state_path)
     jobs: dict[str, service.OptimizationJob] = {}
     export_dir = Path(tempfile.mkdtemp(prefix="slotor-"))
 
@@ -69,6 +161,68 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
             return gr.update(), f"Chargement refusé : {exc}"
         return photo_rows(inventory), f"Inventaire chargé : {sum(inventory.values())} pièces."
 
+    def optimizer_state(
+        width,
+        height,
+        margin,
+        budget_label,
+        seed,
+        top_k,
+        lane,
+        min_straight,
+        bridges,
+        bridge_crossings,
+        cap,
+    ) -> dict[str, object]:
+        return {
+            "width_cm": float(width),
+            "height_cm": float(height),
+            "margin_cm": float(margin or 0),
+            "budget": str(budget_label),
+            "seed": int(seed or 0),
+            "top_k": int(top_k),
+            "lane_spacing_cm": None if lane in (None, "") else float(lane),
+            "min_straight_elements": int(min_straight or 0),
+            "allow_bridges": bool(bridges),
+            "bridge_crossings": int(bridge_crossings),
+            "max_elevated": None if cap in (None, "") else int(cap),
+        }
+
+    def on_autosave(
+        width,
+        height,
+        margin,
+        budget_label,
+        seed,
+        top_k,
+        lane,
+        min_straight,
+        bridges,
+        bridge_crossings,
+        cap,
+        rows,
+    ):
+        try:
+            inventory = service.inventory_from_rows(catalog, rows)
+            state = optimizer_state(
+                width,
+                height,
+                margin,
+                budget_label,
+                seed,
+                top_k,
+                lane,
+                min_straight,
+                bridges,
+                bridge_crossings,
+                cap,
+            )
+            write_ui_state(catalog, state_path, state, inventory)
+        except (OSError, ValueError, TypeError) as exc:
+            gr.Warning(str(exc))
+            return f"Sauvegarde locale impossible : {exc}"
+        return "Paramètres et inventaire sauvegardés localement."
+
     def on_run(
         width,
         height,
@@ -77,7 +231,9 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
         seed,
         top_k,
         lane,
+        min_straight,
         bridges,
+        bridge_crossings,
         cap,
         rows,
         request: gr.Request,
@@ -95,12 +251,32 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                 time_budget_s=BUDGETS[budget_label],
                 seed=int(seed or 0),
                 top_k=int(top_k),
-                lane_spacing_mm=float(lane) if lane else None,
+                lane_spacing_mm=float(lane) * _MM_PER_CM if lane else None,
+                min_straight_elements=int(min_straight or 0),
                 allow_bridges=bool(bridges),
+                bridge_crossings=int(bridge_crossings),
                 max_elevated=int(cap) if bridges and cap not in (None, "") else None,
             )
             problem = service.build_problem(catalog, req)
-        except (ValueError, TypeError) as exc:
+            write_ui_state(
+                catalog,
+                state_path,
+                optimizer_state(
+                    width,
+                    height,
+                    margin,
+                    budget_label,
+                    seed,
+                    top_k,
+                    lane,
+                    min_straight,
+                    bridges,
+                    bridge_crossings,
+                    cap,
+                ),
+                req.inventory,
+            )
+        except (OSError, ValueError, TypeError) as exc:
             gr.Warning(str(exc))
             yield (f"Entrée invalide : {exc}", *_EMPTY_OUTPUT[1:])
             return
@@ -201,29 +377,52 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
         with gr.Tabs():
             with gr.Tab("Optimiser"), gr.Row():
                 with gr.Column(scale=1):
-                    width = gr.Number(300, label="Largeur de la surface (cm)")
-                    height = gr.Number(144, label="Profondeur de la surface (cm)")
-                    margin = gr.Number(0, label="Marge (cm)")
-                    budget = gr.Dropdown(list(BUDGETS), value="10 s", label="Budget de calcul")
-                    seed = gr.Number(0, precision=0, label="Graine (reproductibilité)")
-                    top_k = gr.Slider(1, 5, value=3, step=1, label="Nombre de circuits proposés")
+                    width = gr.Number(saved["width_cm"], label="Largeur de la surface (cm)")
+                    height = gr.Number(saved["height_cm"], label="Profondeur de la surface (cm)")
+                    margin = gr.Number(saved["margin_cm"], label="Marge (cm)")
+                    budget = gr.Dropdown(
+                        list(BUDGETS), value=saved["budget"], label="Budget de calcul"
+                    )
+                    seed = gr.Number(saved["seed"], precision=0, label="Graine (reproductibilité)")
+                    top_k = gr.Slider(
+                        1,
+                        5,
+                        value=saved["top_k"],
+                        step=1,
+                        label="Nombre de circuits proposés",
+                    )
                     lane = gr.Number(
-                        LANE_SPACING_MM,
-                        label="Entraxe des fentes (mm), pour la longueur des deux voies",
+                        saved["lane_spacing_cm"],
+                        label="Entraxe des fentes (cm), pour la longueur des deux voies",
+                    )
+                    min_straight = gr.Number(
+                        saved["min_straight_elements"],
+                        precision=0,
+                        minimum=0,
+                        label=(
+                            "Ligne droite minimale (éléments de 34,5 cm ; "
+                            "voie des stands autorisée)"
+                        ),
                     )
                     bridges = gr.Checkbox(
-                        False,
+                        saved["allow_bridges"],
                         label=(
                             "Autoriser les ponts (expérimental : 3 éléments pour monter, "
                             "au moins 1 de tablier, 3 pour descendre ; supports à acheter à part)"
                         ),
                     )
+                    bridge_crossings = gr.Dropdown(
+                        [1, 2, 3],
+                        value=saved["bridge_crossings"],
+                        label="Branches franchies par pont",
+                    )
                     cap = gr.Number(
-                        None,
+                        saved["max_elevated"],
                         precision=0,
                         label="Pièces surélevées au maximum (vide = illimité ; supports à prévoir)",
                     )
                     gr.Markdown("Les quantités se saisissent dans l'onglet **Inventaire**.")
+                    autosave_msg = gr.Markdown(restore_message)
                 with gr.Column(scale=2):
                     with gr.Row():
                         run_btn = gr.Button("Optimiser", variant="primary")
@@ -241,7 +440,7 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
 
             with gr.Tab("Inventaire"):
                 inventory = gr.Dataframe(
-                    value=photo_rows(),
+                    value=photo_rows(saved_inventory),
                     headers=["Code", "Réf. article", "Photo", "Pièce", "Quantité"],
                     datatype=["str", "str", "html", "str", "number"],
                     interactive=True,
@@ -325,11 +524,33 @@ def build_ui(catalog: Catalog | None = None) -> gr.Blocks:
                             label="Nomenclature du circuit obtenu", lines=8, interactive=False
                         )
 
+        optimizer_inputs = [
+            width,
+            height,
+            margin,
+            budget,
+            seed,
+            top_k,
+            lane,
+            min_straight,
+            bridges,
+            bridge_crossings,
+            cap,
+            inventory,
+        ]
+        for component in optimizer_inputs:
+            component.change(
+                on_autosave,
+                inputs=optimizer_inputs,
+                outputs=autosave_msg,
+                show_progress="hidden",
+            )
+
         save_btn.click(on_save, inputs=[inventory], outputs=[inventory_file, inventory_msg])
         load_btn.upload(on_load, inputs=[load_btn], outputs=[inventory, inventory_msg])
         run_btn.click(
             on_run,
-            inputs=[width, height, margin, budget, seed, top_k, lane, bridges, cap, inventory],
+            inputs=optimizer_inputs,
             outputs=[status, summary, drawings, usage, bom, json_file, svg_file],
         )
         stop_btn.click(on_stop, inputs=None, outputs=None)

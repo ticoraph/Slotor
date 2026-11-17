@@ -16,6 +16,7 @@ from slotor.optimizers import (
     finalize,
     generate_seeds,
 )
+from slotor.optimizers.problem import straight_run_elements
 from slotor.validation import IncrementalValidator, Surface, validate_layout
 
 from .conftest import FIXTURES, cached_catalog
@@ -39,6 +40,47 @@ def assert_valid_closed(prob: Problem, solution) -> None:
     assert result.valid, result.issues
     assert result.track is not None and result.track.is_closed(prob.tol)
     assert solution.length_mm == pytest.approx(result.track.length_mm)
+
+
+def test_fast_straight_counts_only_standard_straights_and_the_pit_lane():
+    catalog = cached_catalog()
+    curve = catalog.get("curve_r1_60")
+    straight = catalog.get("straight_345")
+    pit = catalog.get("pit_lane")
+    crossing = catalog.get("lane_change_cross")
+
+    assert (
+        straight_run_elements(
+            [(curve, False), (straight, False), (pit, False), (straight, False), (curve, False)]
+        )
+        == 5
+    )
+    assert (
+        straight_run_elements(
+            [(straight, False), (crossing, False), (straight, False), (curve, False)]
+        )
+        == 1
+    )
+
+
+def test_minimum_straight_filters_closed_solutions():
+    catalog = cached_catalog()
+    surface = Surface(3000, 1500)
+    short = Problem(
+        catalog,
+        {"curve_r1_60": 6, "straight_345": 4},
+        surface,
+        min_straight_elements=3,
+    )
+    long = Problem(
+        catalog,
+        {"curve_r1_60": 6, "straight_345": 6},
+        surface,
+        min_straight_elements=3,
+    )
+
+    assert generate_seeds(short) == []
+    assert generate_seeds(long)
 
 
 def test_unmodelled_pieces_are_ignored_never_used():

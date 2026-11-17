@@ -16,6 +16,7 @@ from slotor.catalog.model import Catalog, PieceType
 from slotor.geometry import Pose, ToleranceConfig, build_track
 from slotor.geometry.pieces import GeometryError, has_geometry_model
 from slotor.validation import Surface, ValidationResult, validate_layout
+from slotor.validation.rules import make_body
 
 # Standard pieces only: the fixed action table of the RL study is built on them (D28, D40).
 SUPPORTED_CATEGORIES = ("straight", "curve")
@@ -33,6 +34,16 @@ class Problem:
     tol: ToleranceConfig = field(default_factory=ToleranceConfig)
 
     bridges: bool = False  # allow raised pieces and ramps (D29); otherwise flat only
+    # Required consecutive full straight units. A standard 34.5 cm straight counts as one and
+    # the three-section pit lane counts as three; crossing/lane-change pieces do not count.
+    min_straight_elements: int = 0
+    # Exact number of distinct ground branches crossed by every bridge. Per the hardware rule,
+    # this is also the exact number of consecutive deck elements between climb and descent.
+    bridge_crossings: int = 1
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.bridge_crossings <= 3:
+            raise ValueError("bridge_crossings must be between 1 and 3")
 
     @property
     def flat_usable(self) -> tuple[PieceType, ...]:
@@ -110,11 +121,101 @@ def fits(extent: tuple[float, float], inner: tuple[float, float]) -> bool:
     return (w <= iw and h <= ih) or (h <= iw and w <= ih)
 
 
+def straight_run_elements(items: Sequence[tuple[PieceType, bool]]) -> int:
+    """Longest circular ground-level fast straight, in 34.5 cm element equivalents."""
+
+    def units(piece: PieceType) -> int:
+        if piece.level_in or piece.level_out:
+            return 0
+        if piece.slug == "straight_345":
+            return 1
+        if piece.slug == "pit_lane":
+            return 3
+        return 0
+
+    values = [units(piece) for piece, _ in items]
+    if not values:
+        return 0
+    if all(values):
+        return sum(values)
+    separator = values.index(0)
+    best = current = 0
+    for offset in range(1, len(values) + 1):
+        value = values[(separator + offset) % len(values)]
+        if value:
+            current += value
+            best = max(best, current)
+        else:
+            current = 0
+    return best
+
+
+def has_required_straight(problem: Problem, items: Sequence[tuple[PieceType, bool]]) -> bool:
+    return straight_run_elements(items) >= problem.min_straight_elements
+
+
+def _cyclic_groups(indices: set[int], size: int) -> list[tuple[int, ...]]:
+    """Consecutive index groups on a closed loop."""
+    if not indices:
+        return []
+    if len(indices) == size:
+        return [tuple(range(size))]
+    start = next(i for i in range(size) if i not in indices)
+    groups: list[list[int]] = []
+    current: list[int] = []
+    for offset in range(1, size + 1):
+        index = (start + offset) % size
+        if index in indices:
+            current.append(index)
+        elif current:
+            groups.append(current)
+            current = []
+    return [tuple(group) for group in groups]
+
+
+def bridge_profiles(track, tol: ToleranceConfig) -> list[tuple[int, int]]:
+    """For every bridge, return ``(deck elements, distinct ground branches crossed)``."""
+    placed = track.pieces
+    size = len(placed)
+    deck_indices = {
+        i for i, piece in enumerate(placed) if piece.entry.level == piece.exit.level == 3
+    }
+    decks = _cyclic_groups(deck_indices, size)
+    if not decks:
+        return []
+    bodies = [make_body(piece, tol) for piece in placed]
+    profiles: list[tuple[int, int]] = []
+    for deck in decks:
+        ground_hits: set[int] = set()
+        for ground_index, ground in enumerate(placed):
+            if ground.entry.level != 0 or ground.exit.level != 0:
+                continue
+            if any(
+                not bodies[deck_index].shape.is_empty
+                and not bodies[ground_index].shape.is_empty
+                and bodies[deck_index].shape.intersection(bodies[ground_index].shape).area
+                > tol.collision_area_mm2
+                for deck_index in deck
+            ):
+                ground_hits.add(ground_index)
+        profiles.append((len(deck), len(_cyclic_groups(ground_hits, size))))
+    return profiles
+
+
+def has_required_bridge_profile(problem: Problem, result: ValidationResult) -> bool:
+    if result.track is None:
+        return False
+    profiles = bridge_profiles(result.track, problem.tol)
+    return len(profiles) <= 3 and all(
+        deck == crossings == problem.bridge_crossings for deck, crossings in profiles
+    )
+
+
 def finalize(
     problem: Problem, items: Sequence[tuple[PieceType, bool]], *, require_closed: bool = True
 ) -> Solution | None:
     """Place ``items`` on the surface and validate. ``None`` when no orientation is valid."""
-    if not items:
+    if not items or not has_required_straight(problem, items):
         return None
     inventory = dict(problem.inventory)
     left, bottom, _, _ = problem.surface.bounds
@@ -133,7 +234,7 @@ def finalize(
             tol=problem.tol,
             require_closed=require_closed,
         )
-        if result.valid:
+        if result.valid and has_required_bridge_profile(problem, result):
             return Solution(tuple(items), start, result)
     return None
 
@@ -146,7 +247,7 @@ def make_solution(
     require_closed: bool = True,
 ) -> Solution | None:
     """Validate an already placed layout (absolute ``start``) with the full validator."""
-    if not items:
+    if not items or not has_required_straight(problem, items):
         return None
     result = validate_layout(
         items,
@@ -156,4 +257,8 @@ def make_solution(
         tol=problem.tol,
         require_closed=require_closed,
     )
-    return Solution(tuple(items), start, result) if result.valid else None
+    return (
+        Solution(tuple(items), start, result)
+        if result.valid and has_required_bridge_profile(problem, result)
+        else None
+    )
