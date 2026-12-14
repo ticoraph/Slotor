@@ -93,7 +93,7 @@ def test_the_minimum_straight_is_exported_and_enforced(client):
     _, _, _, _, _, json_path, _ = run(
         client,
         {"curve_r1_60": 6, "straight_345": 6},
-        width=180,
+        width=190,  # 3 x 34.5 cm + the two R1 ends need 182.7 cm
         height=100,
         min_straight=3,
     )
@@ -212,7 +212,7 @@ def test_the_bridge_option_produces_an_actual_bridge(client):
     raised = [p["slug"] for p in data["pieces"] if "@" in p["slug"]]
     assert len(raised) >= 7 and "Pont : 1 pont(s)" in summary
     assert "(ramp up 1/3)" in bom and "(raised)" in bom
-    assert "#c9a15a" in drawings  # the deck is drawn on top
+    assert "#e8b84a" in drawings  # the deck is drawn on top
     assert all(row[2] <= row[3] for row in usage["data"])
 
 

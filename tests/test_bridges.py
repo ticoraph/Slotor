@@ -370,8 +370,8 @@ def test_svg_draws_ramps_and_decks_over_the_ground(bridge_problem):
     solution = make_solution(bridge_problem, golden_items(bridge_problem), golden_start())
     svg = solution_to_svg(solution, bridge_problem)
     assert svg.count("<polygon") == solution.n_pieces
-    assert "#c9a15a" in svg and "#a07a3a" in svg and "#ffd166" in svg
-    assert svg.find('fill="#a07a3a"') > svg.rfind('fill="#6f7c99"')  # ground first, bridge over it
+    assert "#e8b84a" in svg and "#c8963a" in svg and "#996600" in svg
+    assert svg.find('fill="#c8963a"') > svg.rfind('fill="#9fb8d8"')  # ground first, bridge over it
 
 
 def test_service_builds_bridge_problems_with_an_optional_cap():
