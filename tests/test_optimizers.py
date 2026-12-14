@@ -13,8 +13,11 @@ from slotor.optimizers import (
     Problem,
     beam_search,
     can_still_close,
+    curve_share,
     finalize,
     generate_seeds,
+    originality_score,
+    piece_ranking_bonus,
 )
 from slotor.optimizers.problem import straight_run_elements
 from slotor.validation import IncrementalValidator, Surface, validate_layout
@@ -108,6 +111,21 @@ def test_oval_kit_seed_is_the_control_oval():
     seed = generate_seeds(problem("kit_oval"))[0]
     assert seed.length_mm == pytest.approx(6 * 297.0 * 3.141592653589793 / 3 + 4 * 345.0)
     assert seed.n_pieces == 10
+
+
+def test_originality_is_neutral_at_midpoint_and_biases_piece_ranking():
+    prob = problem("kit_mixed")
+    solution = generate_seeds(prob)[0]
+    assert originality_score(solution, 0.5) == pytest.approx(solution.length_mm / 2)
+    assert 0 < curve_share(solution) < 1
+
+    curve = prob.catalog.get("curve_r1_60")
+    straight = prob.catalog.get("straight_345")
+    curvy = piece_ranking_bonus(1.0, prob.tol)
+    straightest = piece_ranking_bonus(0.0, prob.tol)
+    assert curvy is not None and straightest is not None
+    assert curvy(curve, False) > 0 > curvy(straight, False)
+    assert straightest(straight, False) > 0 > straightest(curve, False)
 
 
 def test_stadium_sides_may_be_composed_differently():

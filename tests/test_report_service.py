@@ -146,6 +146,7 @@ def request(**changes) -> OptimizeRequest:
         ({"inventory": {"banked_r1_30": 6}}, "no piece"),
         ({"time_budget_s": 0.0}, "time budget"),
         ({"top_k": 0}, "top_k"),
+        ({"originality": 1.1}, "originality"),
         ({"lane_spacing_mm": -3.0}, "lane spacing"),
         ({"min_straight_elements": -1}, "min_straight_elements"),
         ({"bridge_crossings": 4}, "bridge_crossings"),

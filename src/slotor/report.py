@@ -207,8 +207,8 @@ def solution_from_json(text: str, problem: Problem) -> Solution:
     return solution
 
 
-_FILL = {"straight": "#5a5a60", "curve": "#6f7c99"}
-_LEVEL_FILL = {1: "#a07a3a", 2: "#c9a15a"}  # ramps, raised pieces
+_FILL = {"straight": "#7a8fbb", "curve": "#9fb8d8"}
+_LEVEL_FILL = {1: "#c8963a", 2: "#e8b84a"}  # ramps, raised pieces
 
 
 def solution_to_svg(solution: Solution, problem: Problem, *, width_px: float = 900.0) -> str:
@@ -225,17 +225,17 @@ def solution_to_svg(solution: Solution, problem: Problem, *, width_px: float = 9
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px:.0f}" height="{height_px:.0f}" '
         f'viewBox="0 0 {width_px:.0f} {height_px:.0f}">',
-        '<rect width="100%" height="100%" fill="#101216"/>',
+        '<rect width="100%" height="100%" fill="#ffffff"/>',
     ]
     for x in range(0, int(surface.width_mm) + 1, 100):
         parts.append(
             f'<line x1="{x * scale:.1f}" y1="0" x2="{x * scale:.1f}" y2="{height_px:.0f}" '
-            'stroke="#23272e" stroke-width="0.5"/>'
+            'stroke="#dddddd" stroke-width="0.5"/>'
         )
     for y in range(0, int(surface.height_mm) + 1, 100):
         parts.append(
             f'<line x1="0" y1="{y * scale:.1f}" x2="{width_px:.0f}" y2="{y * scale:.1f}" '
-            'stroke="#23272e" stroke-width="0.5"/>'
+            'stroke="#dddddd" stroke-width="0.5"/>'
         )
     left, bottom, right, top = surface.bounds
     parts.append(
@@ -254,7 +254,7 @@ def solution_to_svg(solution: Solution, problem: Problem, *, width_px: float = 9
         coords = " ".join(point(x, y) for x, y in placed.outline.exterior.coords)
         level = layer(placed)
         fill = _FILL.get(placed.geometry.kind, "#666666") if level == 0 else _LEVEL_FILL[level]
-        stroke = "#d0d0d0" if level == 0 else "#ffd166"
+        stroke = "#444466" if level == 0 else "#996600"
         width = "0.6" if level == 0 else "1.4"
         title = escape(f"{placed.index + 1}. {placed.geometry.slug}")
         parts.append(
@@ -269,7 +269,7 @@ def solution_to_svg(solution: Solution, problem: Problem, *, width_px: float = 9
         f"{solution.length_mm / 1000:.2f} m — {solution.n_pieces} pièces"
     )
     parts.append(
-        f'<text x="8" y="16" fill="#e8e8e8" font-size="13" font-family="sans-serif">{label}</text>'
+        f'<text x="8" y="16" fill="#222222" font-size="13" font-family="sans-serif">{label}</text>'
     )
     parts.append("</svg>")
     return "\n".join(parts)

@@ -33,6 +33,7 @@ _OPTIMIZER_DEFAULTS = {
     "budget": "10 s",
     "seed": 0,
     "top_k": 3,
+    "originality": 0.5,
     "lane_spacing_cm": LANE_SPACING_MM / _MM_PER_CM,
     "min_straight_elements": 0,
     "allow_bridges": False,
@@ -74,6 +75,9 @@ def load_ui_state(catalog: Catalog, path: Path) -> tuple[dict[str, object], dict
         state["top_k"] = int(state["top_k"])
         if not 1 <= state["top_k"] <= 5:
             raise ValueError("nombre de circuits invalide")
+        state["originality"] = float(state["originality"])
+        if not 0.0 <= state["originality"] <= 1.0:
+            raise ValueError("originalité invalide")
         lane = state["lane_spacing_cm"]
         state["lane_spacing_cm"] = None if lane in (None, "") else float(lane)
         straight = int(state["min_straight_elements"])
@@ -168,6 +172,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
         budget_label,
         seed,
         top_k,
+        originality,
         lane,
         min_straight,
         bridges,
@@ -181,6 +186,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
             "budget": str(budget_label),
             "seed": int(seed or 0),
             "top_k": int(top_k),
+            "originality": float(originality),
             "lane_spacing_cm": None if lane in (None, "") else float(lane),
             "min_straight_elements": int(min_straight or 0),
             "allow_bridges": bool(bridges),
@@ -195,6 +201,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
         budget_label,
         seed,
         top_k,
+        originality,
         lane,
         min_straight,
         bridges,
@@ -211,6 +218,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
                 budget_label,
                 seed,
                 top_k,
+                originality,
                 lane,
                 min_straight,
                 bridges,
@@ -230,6 +238,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
         budget_label,
         seed,
         top_k,
+        originality,
         lane,
         min_straight,
         bridges,
@@ -251,6 +260,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
                 time_budget_s=BUDGETS[budget_label],
                 seed=int(seed or 0),
                 top_k=int(top_k),
+                originality=float(originality),
                 lane_spacing_mm=float(lane) * _MM_PER_CM if lane else None,
                 min_straight_elements=int(min_straight or 0),
                 allow_bridges=bool(bridges),
@@ -268,6 +278,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
                     budget_label,
                     seed,
                     top_k,
+                    originality,
                     lane,
                     min_straight,
                     bridges,
@@ -281,7 +292,11 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
             yield (f"Entrée invalide : {exc}", *_EMPTY_OUTPUT[1:])
             return
         job = service.OptimizationJob(
-            problem, seed=req.seed, time_budget_s=req.time_budget_s, top_k=req.top_k
+            problem,
+            seed=req.seed,
+            time_budget_s=req.time_budget_s,
+            top_k=req.top_k,
+            originality=req.originality,
         )
         jobs[key] = job
         job.start()
@@ -390,6 +405,13 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
                         value=saved["top_k"],
                         step=1,
                         label="Nombre de circuits proposés",
+                    )
+                    originality = gr.Slider(
+                        0.0,
+                        1.0,
+                        value=saved["originality"],
+                        step=0.05,
+                        label="Originalité — 0 : droites · 0,5 : longueur · 1 : courbes",
                     )
                     lane = gr.Number(
                         saved["lane_spacing_cm"],
@@ -531,6 +553,7 @@ def build_ui(catalog: Catalog | None = None, state_path: Path | None = None) -> 
             budget,
             seed,
             top_k,
+            originality,
             lane,
             min_straight,
             bridges,

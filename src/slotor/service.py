@@ -28,13 +28,24 @@ from slotor.optimizers import (
     Solution,
     beam_search,
     bridge_seeds,
+    curve_share,
     generate_seeds,
     lns,
+    originality_score,
+    piece_ranking_bonus,
+)
+from slotor.softyroyal_seeds import (
+    DEFAULT_LIBRARY_PATH,
+    build_transition_prior,
+    compatible_seed_solutions,
+    load_seed_library,
 )
 from slotor.validation import Surface
 
 _BEAM_SHARE = 0.2  # share of the time budget given to the Beam Search stage
 _BEAM_WIDTH = 150
+_MIN_PRIOR_PIECE_TYPES = 3  # a transition prior only helps when the search has real choices
+_CORPUS_PRIOR_WEIGHT_MM = 25.0
 # Local product photos named ``<pack ref>.jpg``. ``medias/`` is not versioned (third-party images,
 # D17), so the directory may be missing: every caller must cope with a piece that has no photo.
 PHOTO_DIR = Path(__file__).resolve().parents[2] / "medias" / "carrera_products"
@@ -179,6 +190,7 @@ class OptimizeRequest:
     max_elevated: int | None = None  # cap on raised pieces and ramps (None: unlimited)
     min_straight_elements: int = 0
     bridge_crossings: int = 1
+    originality: float = 0.5
 
 
 def build_problem(catalog: Catalog, request: OptimizeRequest) -> Problem:
@@ -192,6 +204,8 @@ def build_problem(catalog: Catalog, request: OptimizeRequest) -> Problem:
         raise ValueError("min_straight_elements must be >= 0")
     if not 1 <= request.bridge_crossings <= 3:
         raise ValueError("bridge_crossings must be between 1 and 3")
+    if not 0.0 <= request.originality <= 1.0:
+        raise ValueError("originality must be between 0 and 1")
     inventory = {slug: n for slug, n in request.inventory.items() if n > 0}
     if not inventory:
         raise ValueError("the inventory is empty")
@@ -247,17 +261,30 @@ def optimize(
     top_k: int = 3,
     should_stop: Callable[[], bool] | None = None,
     on_progress: Callable[[Solution, str], None] | None = None,
+    seed_library_path: str | Path | None = DEFAULT_LIBRARY_PATH,
+    originality: float = 0.5,
 ) -> OptimizationResult:
-    """Seeds, then a short Beam Search, then ``top_k`` LNS runs sharing the remaining time."""
+    """Corpus/stadium seeds, Beam Search, then ``top_k`` LNS runs sharing the remaining time."""
     started = time.monotonic()
     deadline = started + time_budget_s
     candidates: list[Solution] = []
     stages: list[tuple[str, float]] = []
     overall: Solution | None = None
+    if not 0.0 <= originality <= 1.0:
+        raise ValueError("originality must be between 0 and 1")
+    objective = (
+        None
+        if abs(originality - 0.5) <= 1e-12
+        else lambda solution: originality_score(solution, originality)
+    )
+    piece_score = piece_ranking_bonus(originality, problem.tol)
+
+    def preference(solution: Solution) -> float:
+        return objective(solution) if objective is not None else solution.length_mm
 
     def offer(solution: Solution, stage: str) -> None:
         nonlocal overall
-        if overall is None or solution.length_mm > overall.length_mm + 1e-9:
+        if overall is None or preference(solution) > preference(overall) + 1e-9:
             overall = solution
             if on_progress is not None:
                 on_progress(solution, stage)
@@ -272,12 +299,25 @@ def optimize(
     )
 
     def bound_reached() -> bool:
-        return overall is not None and overall.length_mm >= upper_mm - 1e-6
+        return objective is None and overall is not None and overall.length_mm >= upper_mm - 1e-6
 
     def stop_now() -> bool:
         return cancelled() or bound_reached()
 
     seeds = generate_seeds(problem)
+    prior = None
+    if seed_library_path is not None and Path(seed_library_path).is_file():
+        layouts = load_seed_library(seed_library_path)
+        if len(problem.usable) >= _MIN_PRIOR_PIECE_TYPES:
+            prior = build_transition_prior(layouts, problem.catalog)
+        corpus = compatible_seed_solutions(
+            problem,
+            layouts,
+            limit=max(12, top_k * 4),
+        )
+        by_layout = {solution.slugs: solution for solution in [*corpus, *seeds]}
+        seeds = list(by_layout.values())
+    seeds.sort(key=lambda solution: (-preference(solution), -solution.length_mm, solution.n_pieces))
     for solution in seeds[:top_k]:
         candidates.append(solution)
     if seeds:
@@ -302,9 +342,15 @@ def optimize(
         config=BeamConfig(
             width=_BEAM_WIDTH,
             time_budget_s=beam_budget,
+            use_seeds=False,
             should_stop=stop_now,
             on_improve=lambda s: offer(s, "beam"),
+            objective=objective,
+            piece_score=piece_score,
+            prior=prior,
+            prior_weight=_CORPUS_PRIOR_WEIGHT_MM if prior is not None else 0.0,
         ),
+        initial=seeds[0] if seeds else None,
     )
     if beam.best is not None:
         candidates.append(beam.best)
@@ -336,6 +382,10 @@ def optimize(
                 bridge_share=0.4 if _has_bridge(start) else 0.15,
                 should_stop=stop_now,
                 on_improve=lambda s: offer(s, "lns"),
+                objective=objective,
+                piece_score=piece_score,
+                prior=prior,
+                prior_weight=_CORPUS_PRIOR_WEIGHT_MM if prior is not None else 0.0,
             ),
         )
         if result.best is not None:
@@ -348,12 +398,29 @@ def optimize(
     distinct: dict[tuple, Solution] = {}
     for solution in candidates:
         distinct.setdefault(_key(solution), solution)
-    top = tuple(sorted(distinct.values(), key=lambda s: (-s.length_mm, s.n_pieces))[:top_k])
+    top = tuple(
+        sorted(
+            distinct.values(),
+            key=lambda solution: (
+                -preference(solution),
+                -solution.length_mm,
+                solution.n_pieces,
+            ),
+        )[:top_k]
+    )
     was_cancelled = cancelled()
     if top:
-        message = (
-            f"{len(top)} circuit(s) valide(s), le plus long fait {top[0].length_mm / 1000:.3f} m."
-        )
+        if objective is None:
+            message = (
+                f"{len(top)} circuit(s) valide(s), le plus long fait "
+                f"{top[0].length_mm / 1000:.3f} m."
+            )
+        else:
+            message = (
+                f"{len(top)} circuit(s) valide(s), le circuit préféré fait "
+                f"{top[0].length_mm / 1000:.3f} m, dont {100 * curve_share(top[0]):.0f} % "
+                "en courbes."
+            )
         if problem.bridges and not any(_has_bridge(solution) for solution in top):
             message += (
                 f" Aucun pont franchissant {problem.bridge_crossings} branche(s) n'a été trouvé."
@@ -389,6 +456,7 @@ class OptimizationJob:
     seed: int = 0
     time_budget_s: float = 10.0
     top_k: int = 3
+    originality: float = 0.5
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stop: threading.Event = field(default_factory=threading.Event, repr=False)
     _thread: threading.Thread | None = field(default=None, repr=False)
@@ -421,6 +489,7 @@ class OptimizationJob:
                 top_k=self.top_k,
                 should_stop=self._stop.is_set,
                 on_progress=self._progress,
+                originality=self.originality,
             )
         except Exception as exc:  # reported to the UI, never swallowed silently
             with self._lock:

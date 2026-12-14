@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 
 from slotor.geometry.track import Track
 
-_PALETTE = ("#4a4a4f", "#5d6a85")
+_PALETTE = ("#7a8fbb", "#9fb8d8")
 
 
 def track_to_svg(track: Track, *, margin_mm: float = 50.0, px_per_mm: float = 0.4) -> str:
@@ -21,20 +21,20 @@ def track_to_svg(track: Track, *, margin_mm: float = 50.0, px_per_mm: float = 0.
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}">',
-        '<rect width="100%" height="100%" fill="#101010"/>',
+        '<rect width="100%" height="100%" fill="#ffffff"/>',
     ]
     for placed in track.pieces:
         coords = " ".join(point(x, y) for x, y in placed.outline.exterior.coords)
         fill = _PALETTE[placed.index % 2]
         label = escape(f"{placed.index}: {placed.geometry.slug}")
         parts.append(
-            f'<polygon points="{coords}" fill="{fill}" stroke="#bbbbbb" stroke-width="0.6">'
+            f'<polygon points="{coords}" fill="{fill}" stroke="#444444" stroke-width="0.6">'
             f"<title>{label}</title></polygon>"
         )
     start = track.start
     parts.append(
         f'<circle cx="{point(start.x, start.y).split(",")[0]}" '
-        f'cy="{point(start.x, start.y).split(",")[1]}" r="4" fill="#e03030"/>'
+        f'cy="{point(start.x, start.y).split(",")[1]}" r="4" fill="#cc0000"/>'
     )
     parts.append("</svg>")
     return "\n".join(parts)

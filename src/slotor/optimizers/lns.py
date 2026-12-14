@@ -16,6 +16,7 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from slotor.catalog.model import PieceType
 from slotor.optimizers.beam import BeamConfig, Budget, HistoryPoint, run_beam
 from slotor.optimizers.bridging import bridge_seeds
 from slotor.optimizers.problem import Problem, Solution, make_solution
@@ -47,6 +48,10 @@ class LNSConfig:
     bridge_share: float = 0.4
     should_stop: Callable[[], bool] | None = None  # polled in the loop (cooperative cancellation)
     on_improve: Callable[[Solution], None] | None = None  # called with every new best solution
+    objective: Callable[[Solution], float] | None = None
+    piece_score: Callable[[PieceType, bool], float] | None = None
+    prior: Callable[[IncrementalValidator], dict[tuple[str, bool], float]] | None = None
+    prior_weight: float = 0.0
 
     def __post_init__(self) -> None:
         if not 1 <= self.k_min <= self.k_start <= self.k_max:
@@ -159,6 +164,7 @@ def _repair(
         if root.add(piece, mirrored):
             return None  # numerical edge: skip this neighbourhood rather than trust it
     current_length = current.length_mm
+    current_score = config.objective(current) if config.objective is not None else current_length
     original = tuple((p.slug, m) for p, m in rotated_items)
     found: Solution | None = None
 
@@ -167,27 +173,45 @@ def _repair(
         solution = make_solution(problem, items, target)
         if solution is None:
             return None
+        solution_score = (
+            config.objective(solution) if config.objective is not None else solution.length_mm
+        )
         if floor is None:
-            tied = abs(solution.length_mm - current_length) <= 1e-9
-            better = solution.length_mm > current_length + 1e-9 or (
+            tied = abs(solution_score - current_score) <= 1e-9
+            better = solution_score > current_score + 1e-9 or (
                 tied and (solution.n_pieces, _elevated(solution)) < (n, _elevated(current))
             )
         else:
             slugs = tuple((p.slug, m) for p, m in items)
-            better = solution.length_mm >= floor - 1e-9 and slugs != original
-        if better and (found is None or solution.length_mm > found.length_mm + 1e-9):
+            better = solution_score >= floor - 1e-9 and slugs != original
+        found_score = (
+            config.objective(found)
+            if found is not None and config.objective is not None
+            else found.length_mm
+            if found is not None
+            else -math.inf
+        )
+        if better and solution_score > found_score + 1e-9:
             found = solution
-            return solution.length_mm
+            return solution.length_mm if config.objective is None else None
         return None
 
     run_beam(
         problem,
         root,
         target,
-        config=BeamConfig(width=config.repair_width),
+        config=BeamConfig(
+            width=config.repair_width,
+            objective=config.objective,
+            piece_score=config.piece_score,
+            prior=config.prior,
+            prior_weight=config.prior_weight,
+        ),
         rng=random.Random(rng.getrandbits(32)),
         budget=budget.child(config.repair_expansions),
-        incumbent=current_length if floor is None else floor,
+        incumbent=(current_length if floor is None else floor)
+        if config.objective is None
+        else -1.0,
         accept=accept,
         inner=None,
         strict=False,
@@ -210,6 +234,8 @@ def lns(
     seeds = generate_seeds(problem) if config.use_seeds else []
     if config.use_seeds and problem.bridges:
         seeds = sorted([*bridge_seeds(problem), *seeds], key=lambda s: (-s.length_mm, s.n_pieces))
+    if config.objective is not None:
+        seeds = sorted(seeds, key=lambda solution: -config.objective(solution))
     current = initial if initial is not None else (seeds[0] if seeds else None)
     if current is None:
         return LNSResult(None, (), 0, budget.elapsed(), "no_start", seed, stats)
@@ -264,7 +290,11 @@ def lns(
             current = candidate
             failures = 0
             k_cap = config.k_start
-            if best.length_mm < current.length_mm - 1e-9:
+            best_score = config.objective(best) if config.objective is not None else best.length_mm
+            current_score = (
+                config.objective(current) if config.objective is not None else current.length_mm
+            )
+            if best_score < current_score - 1e-9:
                 best = current
                 stagnation = 0
                 history.append(
@@ -295,7 +325,8 @@ def lns(
                     config=config,
                     rng=rng,
                     budget=budget,
-                    floor=config.kick_floor * best.length_mm,
+                    floor=config.kick_floor
+                    * (config.objective(best) if config.objective is not None else best.length_mm),
                 )
                 current = kicked if kicked is not None else best
     return LNSResult(best, tuple(history), stats.iterations, budget.elapsed(), stop, seed, stats)

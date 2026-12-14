@@ -240,3 +240,7 @@ data/*.db
 
 # macOS
 .DS_Store
+
+# Claude Code : reglages et notes locales
+.claude/settings.local.json
+CLAUDE.local.md
